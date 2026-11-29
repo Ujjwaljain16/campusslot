@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-[![CI](https://github.com/Ujjwaljain16/campusslot/actions/workflows/ci-cd.yml/badge.svg?branch=v2)](https://github.com/Ujjwaljain16/campusslot/actions/workflows/ci-cd.yml)
+[![CI](https://github.com/Ujjwaljain16/campusslot/actions/workflows/ci-cd.yml/badge.svg?branch=main)](https://github.com/Ujjwaljain16/campusslot/actions/workflows/ci-cd.yml)
 
 **A room-booking service that I use to build and operate a production-style delivery platform: signed releases, GitOps, canary rollouts that judge themselves, an operator-run database, policy at admission, and traces linked to metrics and logs. Every claim below was measured, and the transcript is in the repository.**
 
@@ -15,14 +15,11 @@
 
 CampusSlot lets people reserve a room for a time slot, and guarantees that two confirmed bookings can never overlap. The application is small on purpose (FastAPI, React, PostgreSQL, no login), so that the effort goes into how it is built, shipped, secured, observed and broken on purpose.
 
-It has two versions:
-
-- **v1** (`main`, tag `v1.0-capstone`) is the first version. I built it as the final project of a DevOps and cloud course, and it is frozen. Its full walkthrough is the [build log](docs/build-log.md).
-- **v2** (this branch) is what I added afterwards to bring the same system closer to production practice: progressive delivery, a replicated database with point-in-time recovery, admission policy, environments with promotion rules, linked observability and a game day. It is not merged into `main` yet.
+It was built in two stages. The foundations come first: the application, a pipeline that tests, scans and signs every image, Terraform on EKS, Helm, monitoring and GitOps. Then the reliability layer: progressive delivery, a replicated database with point-in-time recovery, admission policy, environments with promotion rules, linked observability and a game day.
 
 There are no real users. This is a portfolio and learning project, and it ran on a laptop, on throw-away [kind](https://kind.sigs.k8s.io/) clusters in GitHub Actions, and once on a short-lived EKS cluster that I destroyed.
 
-## What v2 shows
+## Results
 
 I wrote a prediction for every drill before running it, ran it, and kept the difference. Where a prediction was wrong, the document says so.
 
@@ -38,7 +35,7 @@ I wrote a prediction for every drill before running it, ran it, and kept the dif
 
 The drills ran on GitHub-hosted runners, so the numbers are those of a shared 4 vCPU machine with a one-node kind cluster. They show behaviour (what is refused, what is undone, how long a takeover takes), not the capacity of a production cluster.
 
-## What v1 shows
+## Foundations
 
 | Area | Result |
 |---|---|
@@ -50,7 +47,7 @@ The drills ran on GitHub-hosted runners, so the numbers are those of a shared 4 
 | Infrastructure | Terraform built a VPC and an EKS cluster (48 resources), applied for real and destroyed again, for about 6 US cents |
 | Observability | Prometheus metrics, Loki logs and two SLOs with burn-rate alerts and runbooks. In a drill the alert fired after 185 s and resolved 52 s after the fix |
 
-The v1 details, with the failures along the way, are in the [build log](docs/build-log.md) and in [`docs/engineering`](docs/engineering).
+The details of the foundations, with the failures along the way, are in the [build log](docs/build-log.md) and in [`docs/engineering`](docs/engineering).
 
 ## Architecture
 
@@ -88,7 +85,7 @@ Four decisions shape it:
 Each drill is a script plus a document with the prediction written first. The drills run as jobs of [`.github/workflows/drills.yml`](.github/workflows/drills.yml) on a kind cluster that exists for the length of the job, so none of it needs a laptop cluster:
 
 ```bash
-git push -f origin v2:refs/heads/drill/phase1     # canary; phase2 policies, phase3 database,
+git push -f origin main:refs/heads/drill/phase1   # canary; phase2 policies, phase3 database,
                                                   # phase4 linked signals, phase5 environments, phase6 game day
 gh run download <run-id>                          # the transcripts come back as artifacts
 ```
@@ -142,7 +139,7 @@ monitoring/     Prometheus, Loki, Alloy and Tempo values, Grafana dashboards
 terraform/      VPC and EKS
 scripts/        Installers, drill scripts, the promotion tool, the game day orchestrator, tests
 ci/, k8s/       kind cluster configurations, namespaces
-docs/           engineering/ (measured decisions), adr/ (20 decision records), runbooks/, evidence/, v2/, build-log.md
+docs/           engineering/ (measured decisions), adr/ (20 decision records), runbooks/, evidence/, v2/ (the drill plan), course/, build-log.md
 .github/        The pipeline, the drills, the promotion workflow
 ```
 
@@ -151,14 +148,14 @@ docs/           engineering/ (measured decisions), adr/ (20 decision records), r
 - [20 decision records](docs/adr/README.md): the options, the choice, the consequences, and what I would do in production.
 - [`docs/engineering`](docs/engineering): one measured write-up per topic (canary, database, policies, tracing, promotion, game day, performance, sizing, supply chain, resilience, SLOs, and more).
 - [Runbooks](docs/runbooks/README.md) for every alert.
-- [v2 status table](docs/v2/README.md): each phase, what it claims, and what was measured.
+- [Drill status](docs/v2/README.md): each phase, what it claims, and what was measured.
 
 ## Known limits
 
 Stated plainly, because they are part of the result:
 
 - **All drills ran on kind clusters on shared GitHub runners.** A node is a container, the volumes are local, and a drain is gentle compared with a lost machine. The results show that the defences work there, not how long a real node loss takes.
-- **Production was declared, rendered and tested in CI, and never deployed.** The `Promote` workflow, which opens the promotion pull request, has not run, because a workflow has to be on the default branch to be started by hand.
+- **Production was declared, rendered and tested in CI, and never deployed.** The `Promote` workflow, which opens the promotion pull request, has not been run yet.
 - **Synchronous and asynchronous replication could not be told apart.** Both lost no writes under the load of the drills. That synchronous replication prevents the loss is the design of the setting, not something these runs proved.
 - **Argo CD undoes what Git declares and not what Git does not mention.** A value that was changed by hand was put back in 2 s, and an environment variable added by hand stayed while the application reported `Synced`. A remedy (server-side diff, or an admission rule) is not built.
 - **Tracing is expensive under saturation** and the instrumentation is not optimised. It stays off by default.
@@ -170,4 +167,4 @@ Stated plainly, because they are part of the result:
 
 ## History
 
-The first version was my final project for a DevOps and cloud course (module 20). It was submitted from `main`, which is kept as it was submitted, with the tag `v1.0-capstone`. Everything after that is v2.
+CampusSlot started as my final project for a DevOps and cloud course: the foundations above. That version is tagged `v1.0-capstone`, its walkthrough is the [build log](docs/build-log.md), and the course presentation and grading checklist are in [`docs/course`](docs/course). I built the reliability layer afterwards on a separate branch and merged it into `main` once all six drills had run.
