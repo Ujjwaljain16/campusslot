@@ -9,6 +9,10 @@
 
 **A room-booking service that I use to build and operate a production-style delivery platform: signed releases, GitOps, canary rollouts that judge themselves, an operator-run database, policy at admission, and traces linked to metrics and logs. Every claim below was measured, and the transcript is in the repository.**
 
+| 95 % | 0 of 961 | 709 of 709 | 6 of 6 | 148 s | 6 of 6 |
+|:---:|:---:|:---:|:---:|:---:|:---:|
+| fewer failed requests when a bad release ships as a canary | acknowledged writes lost while the database primary was killed | rows back after a point-in-time restore, in 53 s | network checks passed with default-deny policies (4 blocked, 2 allowed) | median from push to deployed | failure scenarios passed in the game day |
+
 ![CampusSlot day view](docs/evidence/app-desktop.png)
 
 ## What this is
@@ -18,6 +22,12 @@ CampusSlot lets people reserve a room for a time slot, and guarantees that two c
 It covers the whole path of a change: tested and scanned on every push, built into signed images, checked again at admission, promoted through environments by Git, released as a canary that judges itself, run on a replicated database, watched through linked metrics, traces and logs, and broken on purpose to see what holds.
 
 There are no real users. This is a portfolio and learning project, and it ran on a laptop, on throw-away [kind](https://kind.sigs.k8s.io/) clusters in GitHub Actions, and once on a short-lived EKS cluster that I destroyed.
+
+## Demo
+
+[![A broken release is rolled back by itself while a counter keeps sending requests](docs/demo/CampusSlot-demo.gif)](docs/demo/CampusSlot-demo.mp4)
+
+A release that starts but never becomes ready, deployed live with `helm upgrade --atomic --timeout 60s` while a counter sends a request through the Ingress about every 120 ms. Helm rolled it back by itself at 63.3 s, and no user request failed (0 of 1600 in the drill's probe, 0 of 1179 in the page's counter). The animation is a 33 second highlight; [the full recording](docs/demo/CampusSlot-demo.mp4) is 4 minutes 22 seconds.
 
 ## End to end, measured
 
@@ -37,6 +47,43 @@ Each stage below has a write-up with the method and the transcript. For every dr
 | 10. Failure | A game day: six failure scenarios under steady load, each against a hypothesis written before | Backend pod killed, database pod deleted, primary killed, bad and slow release, node drained: all passed, with no acknowledged write lost | [game day](docs/engineering/game-day.md) |
 
 The drills ran on GitHub-hosted runners, so the numbers come from a shared 4 vCPU machine with a kind cluster. They show behaviour (what is refused, what is undone, how long a takeover takes), not the capacity of a production cluster. The full walkthrough of how it was built, with the failures along the way, is the [build log](docs/build-log.md).
+
+## See it run
+
+Screenshots are from the real runs. The terminal images are rendered from the recorded transcripts in [`docs/evidence/v2`](docs/evidence/v2), line for line, because those drills ran on throw-away clusters in CI.
+
+**A bad release, with and without a canary.** The same release fails 30 % of its requests. On a plain Deployment every pod gets it and 535 of 1,800 requests fail. As a canary it gets 10 % of the traffic, its own error ratio breaches the limit three times, and Argo Rollouts aborts it at 78.7 s: 27 failed.
+
+![A plain Deployment against a canary rollout of the same bad release](docs/evidence/v2/img/canary-vs-deployment.png)
+
+**The database primary is killed while users write.** CloudNativePG promotes the replica and every acknowledged booking is still there afterwards. Then every booking is deleted by mistake, and a second cluster is restored from the WAL archive to the moment before.
+
+![The primary killed under writes: a replica takes over and no acknowledged write is lost](docs/evidence/v2/img/database-failover.png)
+
+![Point-in-time recovery: 709 rows at the time T, 709 rows in the restored cluster](docs/evidence/v2/img/point-in-time-recovery.png)
+
+**Default-deny networking.** The same six connection checks before and after the policies. The four that must be blocked are blocked, and the two that the application needs stay open.
+
+![Six connection checks before and after the network policies](docs/evidence/v2/img/network-policy.png)
+
+**One slow request, from the metric to the trace to the log line.** The breach shows up in the SLO metric, Tempo finds the request by its duration, the trace says 412 of its 415 ms were outside the database, and Loki returns its log line by trace id alone.
+
+![A slow request followed through the metric, the trace and the log line](docs/evidence/v2/img/trace-chain.png)
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/evidence/github-actions-run.png" alt="A green pipeline run with every job"><br><sub>The pipeline: tests, scans, signed images and a deploy to kind on every push</sub></td>
+    <td width="50%"><img src="docs/evidence/argocd-application.png" alt="Argo CD showing the application synced and healthy"><br><sub>Argo CD keeps the cluster equal to Git and undoes manual changes to what Git declares</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/evidence/grafana-dashboard-with-logs.png" alt="Grafana dashboard with metrics and logs"><br><sub>Grafana: request rate, latency percentiles, rejected bookings by layer, and the logs</sub></td>
+    <td><img src="docs/evidence/alert-firing.png" alt="An alert firing in Prometheus during a drill"><br><sub>An alert firing in Prometheus during a drill, with a runbook behind it</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/evidence/terminal-terraform-apply2-transcript.png" alt="terraform apply creating the EKS node group"><br><sub>Terraform on AWS: a VPC and an EKS cluster, applied and destroyed for about 6 US cents</sub></td>
+    <td><img src="docs/evidence/app-mobile.png" alt="The booking page on a phone-sized screen" width="260"><br><sub>The application itself, on a phone-sized screen</sub></td>
+  </tr>
+</table>
 
 ## Architecture
 
