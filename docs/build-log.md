@@ -96,7 +96,7 @@ scripts/         deploy-local, install-monitoring, bootstrap-gitops, load-test, 
 terraform/       VPC and EKS configuration, plan, README with the design notes
 troubleshooting/ Four failure labs with manifests and write-ups
 docs/            evidence/ (transcripts and screenshots from real runs), engineering/ (measured decisions), adr/ (decision records), runbooks/ (alerts), demo/ (the recorded demo)
-CampusSlot-final-presentation.pptx   The presentation (17 slides with speaker notes), and the PDF copy next to it
+docs/course/     The course presentation (17 slides with speaker notes, and a PDF copy) and the grading checklist
 .github/workflows/ci-cd.yml
 docker-compose.yml, .env.example
 ```
@@ -433,7 +433,7 @@ All transcripts and screenshots are in [`docs/evidence`](evidence). Every comman
 
 | Topic | Evidence |
 |---|---|
-| Presentation | [`CampusSlot-final-presentation.pptx`](../CampusSlot-final-presentation.pptx) in the root of the repository, and the [PDF copy](../CampusSlot-final-presentation.pdf): 17 slides for a non-technical viewer, the first 11 in the order of the course checklist, then three on the engineering decisions, the trade-offs and the scale measurements, the final rehearsal, a slide with the recorded demo (the highlight and a QR code for the full recording) and a closing slide, with speaker notes in the PowerPoint file |
+| Presentation | [`CampusSlot-final-presentation.pptx`](course/CampusSlot-final-presentation.pptx) in `docs/course/`, and the [PDF copy](course/CampusSlot-final-presentation.pdf): 17 slides for a non-technical viewer, the first 11 in the order of the course checklist, then three on the engineering decisions, the trade-offs and the scale measurements, the final rehearsal, a slide with the recorded demo (the highlight and a QR code for the full recording) and a closing slide, with speaker notes in the PowerPoint file |
 | Application | `app-desktop.png`, `app-mobile.png`, `app-compose.png`, `api-docs.png`, `postgres-data-proof.txt` (tables, Alembic version 0003 at the time of that transcript, seeded rooms, bookings and the `EXCLUDE` constraint, read with `psql` inside the database pod) |
 | Tests | `backend-tests.txt`, `postgres-tests.txt`, `frontend-tests.txt`, `terminal-pytest.png` |
 | Docker | `docker-proof.txt`, three `terminal-docker-*.png` screenshots |
