@@ -15,39 +15,28 @@
 
 CampusSlot lets people reserve a room for a time slot, and guarantees that two confirmed bookings can never overlap. The application is small on purpose (FastAPI, React, PostgreSQL, no login), so that the effort goes into how it is built, shipped, secured, observed and broken on purpose.
 
-It was built in two stages. The foundations come first: the application, a pipeline that tests, scans and signs every image, Terraform on EKS, Helm, monitoring and GitOps. Then the reliability layer: progressive delivery, a replicated database with point-in-time recovery, admission policy, environments with promotion rules, linked observability and a game day.
+It covers the whole path of a change: tested and scanned on every push, built into signed images, checked again at admission, promoted through environments by Git, released as a canary that judges itself, run on a replicated database, watched through linked metrics, traces and logs, and broken on purpose to see what holds.
 
 There are no real users. This is a portfolio and learning project, and it ran on a laptop, on throw-away [kind](https://kind.sigs.k8s.io/) clusters in GitHub Actions, and once on a short-lived EKS cluster that I destroyed.
 
-## Results
+## End to end, measured
 
-I wrote a prediction for every drill before running it, ran it, and kept the difference. Where a prediction was wrong, the document says so.
+Each stage below has a write-up with the method and the transcript. For every drill I wrote a prediction before running it, and where the prediction was wrong, the document says so.
 
-| Capability | Measured result | Details |
-|---|---|---|
-| Canary releases judged by the SLO | The same bad release (a ready pod that fails 30 % of its requests) failed **535 of 1,800 requests on a plain Deployment and 27 with a canary, 95 % fewer**. The rollout aborted itself in 79 s while the canary still had 10 % of the traffic | [canary releases](docs/engineering/canary-releases.md) |
-| Database failover and recovery | The primary was killed under load: a replica took over in about 20 s, and **0 of 961 acknowledged writes were lost** across four runs. A restore to a chosen point in time returned **709 of 709 rows in 53 s** | [database reliability](docs/engineering/database-reliability.md) |
-| Policy at admission | Default-deny network policies: 2 of 6 connection checks passed before, **6 of 6 after**, and the application kept working. Kyverno refused an image without a signed build attestation, and a built-in CEL policy refused off-registry and untagged images | [admission and network policy](docs/engineering/admission-and-network-policy.md) |
-| Environments and promotion | A build reached dev in 62 s and staging 35 s after its own promotion. A promotion that skips an environment is refused by rules that run in CI. A manual scale and a deleted Service were undone in 2 s | [environments and promotion](docs/engineering/environments-and-promotion.md) |
-| Linked signals | One slow request followed from the metric to its trace to its log line, by trace id alone: **412 of 415 ms were spent outside the database** | [linked signals](docs/engineering/linked-signals.md) |
-| Game day | Six failure scenarios under steady load (pod, database pod, database primary, bad release, slow release, node drain), each judged against a written hypothesis. All passed, with no acknowledged write lost | [game day](docs/engineering/game-day.md) |
-| The cost of tracing | I predicted a few percent. It measured **+15 to +18 % p95 at 10 % sampling and +53 to +61 % at full sampling**, under a saturating load. Tracing is off by default | [game day](docs/engineering/game-day.md) |
+| Stage | What happens | Measured result | Details |
+|---|---|---|---|
+| 1. Correctness | Overlapping bookings are refused in three layers: validation, an application check, and a PostgreSQL `EXCLUDE` constraint on `tstzrange` | 60 backend tests, 7 on a real PostgreSQL including a concurrent race that creates exactly one booking, 12 frontend tests, coverage floor 85 % | [build log](docs/build-log.md#9-testing) |
+| 2. Pipeline | Every push: lint, tests, dependency audits, secret scan, static analysis of Terraform and Helm, a Trivy gate, then images tagged with the commit SHA and a deploy to kind with a smoke test | Median 148 s from push to deployed. Documentation-only pushes skip the heavy jobs | [ci speed](docs/engineering/ci-speed.md) |
+| 3. Supply chain | Each image gets signed build provenance and an SBOM. CI verifies them before deploying, and the cluster checks again at admission | Kyverno refused an image built before the attestations existed and accepted an attested one. A CEL policy refused off-registry, `latest` and untagged images | [supply chain](docs/engineering/supply-chain.md), [admission](docs/engineering/admission-and-network-policy.md) |
+| 4. Infrastructure | Terraform builds a VPC and an EKS cluster | 48 resources applied for real and destroyed again, for about 6 US cents | [build log](docs/build-log.md#12-terraform) |
+| 5. Environments | dev, staging and prod are directories in Git, applied by an Argo CD ApplicationSet. Promotion is a pull request, checked by rules in CI | A build reached dev in 62 s and staging 35 s after its own promotion. A promotion that skipped dev was refused. A manual scale and a deleted Service were undone in 2 s | [environments and promotion](docs/engineering/environments-and-promotion.md) |
+| 6. Release | A new version starts as a canary with 10 % of the traffic, judged by its own error ratio and latency. A release that never becomes ready is rolled back by Helm | The same bad release failed **535 of 1,800 requests on a plain Deployment and 27 as a canary (95 % fewer)**, aborted in 79 s at 10 %. A release that never became ready rolled back by itself with **0 of 4800 requests failed**. Rolling updates lose no requests after an 8 s `preStop` delay (6 of 6, against 8 of 8 that lost 1 or 2 before) | [canary releases](docs/engineering/canary-releases.md), [bad release](docs/engineering/bad-release-drill.md), [resilience](docs/engineering/resilience.md) |
+| 7. Network | Default-deny network policies with an allow list per component | 2 of 6 connection checks passed before, **6 of 6 after**, and bookings and metrics kept working | [network policy](docs/engineering/admission-and-network-policy.md) |
+| 8. Data | PostgreSQL run by CloudNativePG with a replica and a WAL archive in an object store, and a range index for the overlap query | A primary killed under load: a replica took over in about 20 s and **0 of 961 acknowledged writes were lost** (four runs). A restore to a chosen point in time returned **709 of 709 rows in 53 s**. The overlap query reads 30 pages from 1 thousand to 200 thousand rows, against 2469 before the index | [database reliability](docs/engineering/database-reliability.md), [data scale](docs/engineering/data-scale.md) |
+| 9. Observability | Prometheus metrics, Loki logs and Tempo traces, linked by trace id. Two SLOs with burn-rate alerts and a runbook per alert | One slow request followed from the metric to its trace to its log line: **412 of 415 ms outside the database**. In a drill the alert fired after 185 s and resolved 52 s after the fix. Tracing costs **+53 to +61 % p95 at full sampling** under saturation (I predicted a few percent), so it is off by default | [linked signals](docs/engineering/linked-signals.md), [slo](docs/engineering/slo.md) |
+| 10. Failure | A game day: six failure scenarios under steady load, each against a hypothesis written before | Backend pod killed, database pod deleted, primary killed, bad and slow release, node drained: all passed, with no acknowledged write lost | [game day](docs/engineering/game-day.md) |
 
-The drills ran on GitHub-hosted runners, so the numbers are those of a shared 4 vCPU machine with a one-node kind cluster. They show behaviour (what is refused, what is undone, how long a takeover takes), not the capacity of a production cluster.
-
-## Foundations
-
-| Area | Result |
-|---|---|
-| Correctness | Overlapping bookings are impossible in three layers (validation, an application check, and a PostgreSQL `EXCLUDE` constraint on `tstzrange`), each tested. 60 backend tests, 7 on a real PostgreSQL including a concurrent race, 12 frontend tests, coverage floor 85 % |
-| Pipeline | GitHub Actions: lint, tests, dependency audits, secret scan, Terraform and Helm static analysis, Trivy gate, signed provenance and SBOM verified before every deploy, a Helm deploy to kind with a smoke test. Median 148 s from push to deployed |
-| Bad release | `helm upgrade --atomic` rolled a release that never became ready back by itself in about 62 s, with **0 of 4800 user requests failed** |
-| Rolling updates | 8 of 8 measured rollouts lost 1 or 2 requests, although the chart allows no unavailable pods. After an 8 s `preStop` delay, 6 of 6 lost none |
-| Data growth | A GiST range index made the overlap query cost flat (30 pages) from 1 thousand to 200 thousand rows, against 2469 pages before |
-| Infrastructure | Terraform built a VPC and an EKS cluster (48 resources), applied for real and destroyed again, for about 6 US cents |
-| Observability | Prometheus metrics, Loki logs and two SLOs with burn-rate alerts and runbooks. In a drill the alert fired after 185 s and resolved 52 s after the fix |
-
-The details of the foundations, with the failures along the way, are in the [build log](docs/build-log.md) and in [`docs/engineering`](docs/engineering).
+The drills ran on GitHub-hosted runners, so the numbers come from a shared 4 vCPU machine with a kind cluster. They show behaviour (what is refused, what is undone, how long a takeover takes), not the capacity of a production cluster. The full walkthrough of how it was built, with the failures along the way, is the [build log](docs/build-log.md).
 
 ## Architecture
 
@@ -167,4 +156,4 @@ Stated plainly, because they are part of the result:
 
 ## History
 
-CampusSlot started as my final project for a DevOps and cloud course: the foundations above. That version is tagged `v1.0-capstone`, its walkthrough is the [build log](docs/build-log.md), and the course presentation and grading checklist are in [`docs/course`](docs/course). I built the reliability layer afterwards on a separate branch and merged it into `main` once all six drills had run.
+CampusSlot started as my final project for a DevOps and cloud course: the application, the pipeline, Terraform, Helm, monitoring and GitOps. That version is tagged `v1.0-capstone`, its walkthrough is the [build log](docs/build-log.md), and the course presentation and grading checklist are in [`docs/course`](docs/course). I built the reliability layer afterwards on a separate branch and merged it into `main` once all six drills had run.
