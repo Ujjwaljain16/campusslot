@@ -95,7 +95,8 @@ security/        The security gates, what each one checks, and how to run it loc
 scripts/         deploy-local, install-monitoring, bootstrap-gitops, load-test, generate-traffic, restore-backup, and the measurement scripts of the engineering documents
 terraform/       VPC and EKS configuration, plan, README with the design notes
 troubleshooting/ Four failure labs with manifests and write-ups
-docs/            evidence/ (transcripts and screenshots from real runs), engineering/ (measured decisions), adr/ (decision records), runbooks/ (alerts), presentation/
+docs/            evidence/ (transcripts and screenshots from real runs), engineering/ (measured decisions), adr/ (decision records), runbooks/ (alerts), demo/ (the recorded demo)
+CampusSlot-final-presentation.pptx   The presentation (17 slides with speaker notes), and the PDF copy next to it
 .github/workflows/ci-cd.yml
 docker-compose.yml, .env.example
 ```
@@ -129,6 +130,10 @@ npm run dev        # http://localhost:5173, the dev server proxies /api to port 
 ```
 
 I ran these steps and recorded the output in [`docs/evidence/run-locally.txt`](evidence/run-locally.txt). The migrations created the schema and seeded six rooms, `/health` and `/ready` answered, and a request to `http://localhost:5173/api/info` through the Vite proxy returned the application metadata.
+
+![The interactive API documentation that FastAPI serves at /docs](evidence/api-docs.png)
+
+<img src="evidence/app-mobile.png" alt="The same page on a phone-sized screen" width="300">
 
 ### Configuration
 
@@ -229,6 +234,8 @@ The deploy job creates a throw-away kind cluster, installs the ingress controlle
 
 ![A green pipeline run: all eight jobs, including the Helm deploy to kind](evidence/github-actions-run.png)
 ![Images in GHCR, tagged with commit SHAs](evidence/ghcr-backend-package.png)
+![The frontend image in GHCR, also tagged with commit SHAs](evidence/ghcr-frontend-package.png)
+![Commit history of main on 5 October 2026: more than ten commits, each with its pipeline status (the repository has many more now)](evidence/github-commit-history.png)
 
 The pipeline was not green on the first try, and three failures taught me something:
 
@@ -292,6 +299,7 @@ Public worker subnets and no NAT gateway are an intentional simplification for c
 
 ![terraform output and cluster status](evidence/terraform-output-terminal.png)
 ![terraform validate and plan, 48 to add](evidence/terminal-terraform-plan.png)
+![The second terraform apply, rendered from the recorded transcript: after the public subnets assign public IPs, the node group and the add-ons are created (the first apply created the rest and failed on the node group, as described above)](evidence/terminal-terraform-apply2-transcript.png)
 ![The recorded destroy transcript and the empty cluster list. The destroy itself ran earlier and is not repeated here](evidence/terminal-terraform-destroy-transcript.png)
 ![EKS cluster in the console](evidence/aws-eks-cluster.png)
 ![Node group in the console](evidence/aws-eks-node-group.png)
@@ -333,6 +341,8 @@ In this first test the backend autoscaler targeted 50 percent of a 100m CPU requ
 | 16:47:08 | CPU back to 3 percent |
 | 16:48:51 | Scaled back down to 2 replicas |
 
+![The autoscaling timeline, rendered from the recorded transcript: 2 replicas, then 5 under load, then 2 again](evidence/terminal-hpa-timeline-transcript.png)
+
 At first the autoscaler showed `<unknown>` for about two minutes, because metrics-server had only just started. I repeated the test later while Prometheus was recording, and the dashboard in section 15 shows the same shape.
 
 ## 14. Helm
@@ -359,6 +369,11 @@ The backend exposes the standard HTTP metrics and two of its own, `campusslot_bo
 ![Grafana dashboard](evidence/grafana-dashboard.png)
 
 The dashboard shows request rate by route, latency percentiles, the 5xx rate, rejected bookings by layer, CPU per backend pod, and current against desired replicas. Two details came from real problems. The first latency panel showed every route at exactly 0.1 seconds, because the default histogram has no bucket below that value, so I switched to the high resolution histogram. Grafana was also killed once for exceeding my 300 MiB memory limit while it rendered the dashboard, and I raised the limit to 512 MiB.
+
+Alert rules are part of the chart. In the alert drill (see [resilience](engineering/resilience.md)) I pointed the backend at a database that does not exist: the new pod never became ready, the alert fired, and it went inactive again after `kubectl rollout undo`.
+
+![CampusSlotBackendReplicasUnavailable firing in Prometheus during the alert drill](evidence/alert-firing.png)
+![The same alert rules inactive again after the rollback](evidence/alert-resolved.png)
 
 ### Logs
 
@@ -418,16 +433,16 @@ All transcripts and screenshots are in [`docs/evidence`](evidence). Every comman
 
 | Topic | Evidence |
 |---|---|
-| Presentation | [`docs/presentation/CampusSlot-final-presentation.pptx`](presentation/CampusSlot-final-presentation.pptx) and the [PDF copy](presentation/CampusSlot-final-presentation.pdf): 15 slides for a non-technical viewer, the first 11 in the order of the course checklist, then three on the engineering decisions, the trade-offs and the scale measurements, and the final rehearsal, with speaker notes in the PowerPoint file |
+| Presentation | [`CampusSlot-final-presentation.pptx`](../CampusSlot-final-presentation.pptx) in the root of the repository, and the [PDF copy](../CampusSlot-final-presentation.pdf): 17 slides for a non-technical viewer, the first 11 in the order of the course checklist, then three on the engineering decisions, the trade-offs and the scale measurements, the final rehearsal, a slide with the recorded demo (the highlight and a QR code for the full recording) and a closing slide, with speaker notes in the PowerPoint file |
 | Application | `app-desktop.png`, `app-mobile.png`, `app-compose.png`, `api-docs.png`, `postgres-data-proof.txt` (tables, Alembic version 0003 at the time of that transcript, seeded rooms, bookings and the `EXCLUDE` constraint, read with `psql` inside the database pod) |
 | Tests | `backend-tests.txt`, `postgres-tests.txt`, `frontend-tests.txt`, `terminal-pytest.png` |
 | Docker | `docker-proof.txt`, three `terminal-docker-*.png` screenshots |
 | Git and CI/CD | `github-commit-history.png`, `github-actions-run.png`, `ghcr-backend-package.png`, `ghcr-frontend-package.png`, `trivy-ci-output.txt` and `trivy-*-report.png` (the Trivy report of both images from the pipeline log) |
-| Kubernetes and the final rehearsal | `hpa-timeline.txt`, `rehearsal.txt`, `rehearsal-after-deploy.png` |
+| Kubernetes and the final rehearsal | `hpa-timeline.txt` and its rendering `terminal-hpa-timeline-transcript.png`, `rehearsal.txt`, `rehearsal-after-deploy.png` |
 | Monitoring and logs | `prometheus-targets.png`, `grafana-dashboard.png`, `grafana-dashboard-with-logs.png`, `metrics-and-promql.txt`, `loki-logs-proof.txt` |
 | GitOps | `gitops-bootstrap.txt`, `gitops-demo.txt`, `argocd-application.png`, `terminal-configmap-argocd.png` |
 | Troubleshooting | `lab1` to `lab4` transcripts |
-| Terraform and AWS | plan, apply, second apply, destroy transcripts, `eks-verification.txt`, `aws-cleanup-verification.txt`, console screenshots |
+| Terraform and AWS | plan, apply, second apply, destroy transcripts, `eks-verification.txt`, `aws-cleanup-verification.txt`, `aws-final-sweep.txt`, console screenshots, and renderings of three transcripts (`terminal-terraform-apply2-transcript.png`, `terminal-aws-final-sweep-transcript.png`; the images named `*-transcript.png` are renderings of recorded text, not live terminal captures) |
 
 Known limitations, stated plainly:
 
@@ -461,6 +476,8 @@ terraform apply destroy.tfplan       # the 48 AWS resources, destroyed earlier
 I also stopped the port-forwards that I had started, and I removed the leftover test container, the Compose volume and the project images from Docker, by name, so that data of my other projects was not touched. A final listing shows no container, volume, image or network of this project, no Minikube profile and no kube context.
 
 On AWS, a final check of `ap-south-1` ([`final-cleanup-verification.txt`](evidence/final-cleanup-verification.txt), run twice) reported no EKS cluster, no VPC other than the default one, and no NAT gateway, Elastic IP, internet gateway, instance, volume, load balancer or OIDC provider. The AWS account page still showed the full 120 USD credit at the second check, which was several hours after the destroy, because billing data arrives late. A third check, after the engineering experiments, showed a remaining credit of 119.94 USD, so the whole EKS run used about 6 US cents of credit (my estimate was 10 cents). That third check is appended to the same file, and a fourth one, after the scale, load and sizing experiments, showed the same empty account and the same 119.94 USD.
+
+![A sweep of every region and every service that can bill, rendered from the recorded transcript of 6 October: nothing running or stored, 119.94 USD of credit left (the only IAM item is the Terraform user and its access key, which costs nothing)](evidence/terminal-aws-final-sweep-transcript.png)
 
 To rebuild any part of the project, the sections above give the exact commands. The Minikube demo is recreated with `minikube start`, `scripts/install-monitoring.sh` and either `scripts/deploy-local.sh <sha>` or `scripts/bootstrap-gitops.sh` for the GitOps variant.
 
