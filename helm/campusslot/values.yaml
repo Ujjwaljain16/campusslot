@@ -67,6 +67,43 @@ postgres:
   resources:
     requests: { cpu: 150m, memory: 64Mi }
     limits: { cpu: 500m, memory: 256Mi }
+  # A highly available database run by the CloudNativePG operator, instead of the single pod above
+  # (scripts/install-cnpg.sh first). One primary and one or more replicas: when the primary is lost, the
+  # operator promotes a replica by itself, and the "-rw" Service that the backend connects to follows it.
+  # Off by default: it needs the operator, and the CI cluster tests the single pod path.
+  operator:
+    enabled: false
+    instances: 2
+    imageName: ghcr.io/cloudnative-pg/postgresql:16
+    # The name of an existing Secret of type kubernetes.io/basic-auth (the keys username and password) for the
+    # application user. With it, no password passes through Helm or Git, which is how the environments of
+    # gitops/ run. Empty: the chart creates the Secret from postgres.password.
+    appSecret: ""
+    # false: asynchronous replication, so a failover can lose the last few transactions that the old primary
+    # acknowledged. true: a commit waits for one replica (quorum), so an acknowledged write survives a
+    # failover, and writes pause while no replica is available. The CloudNativePG documentation advises
+    # three instances for this, so that losing one still leaves a replica.
+    synchronous: false
+    resources:
+      requests: { cpu: 150m, memory: 128Mi }
+      limits: { cpu: 500m, memory: 384Mi }
+    monitoring: false
+    # Continuous archiving of the WAL and scheduled base backups to S3 compatible storage with the Barman Cloud
+    # plugin. Together they make point-in-time recovery possible. Needs cert-manager, the plugin
+    # (scripts/install-cnpg.sh with WITH_BACKUP=1) and an object store (scripts/install-objectstore.sh).
+    backup:
+      enabled: false
+      destinationPath: s3://campusslot-backups/
+      endpointURL: http://rustfs.object-store.svc:9000
+      # A Secret in this namespace with ACCESS_KEY_ID and ACCESS_SECRET_KEY, created by the install script
+      # and never stored in Git.
+      credentialsSecret: object-store-credentials
+      # The schedule has six fields, and the first one is the seconds.
+      schedule: "0 0 */6 * * *"
+      retention: 7d
+      # The longest time that a WAL segment waits before it is archived. It is the data loss window (RPO) of the
+      # archive when the whole cluster is lost.
+      archiveTimeout: 60s
 
 # Scheduled pg_dump of the in-cluster database to its own volume (see docs/engineering/backup-drill.md).
 # The time between two backups is the worst case data loss (RPO). This copy lives in the same
@@ -110,6 +147,57 @@ hpa:
   # old request of 100m, 50 percent meant 50m, and 60 requests per second filled 5 pods.
   targetCPUUtilizationPercentage: 70
   scaleDownStabilizationSeconds: 300
+
+# Canary releases with Argo Rollouts. When enabled, the backend is an Argo Rollout instead of a Deployment:
+# a new version gets a small share of the traffic first, and an analysis of its own error rate and latency
+# (read from Prometheus) decides whether it goes on or is aborted by itself. Needs the Argo Rollouts
+# controller (scripts/install-rollouts.sh), the nginx ingress for the traffic split, and the Prometheus
+# Operator for the metrics. Off by default so that the plain Deployment path stays what CI tests.
+rollout:
+  enabled: false
+  steps:
+    - setWeight: 10
+    # Longer than the analysis needs to reach a verdict on a bad release (45 s of initial delay, two more readings 15 s
+    # apart, and the pod start). With 60 s the rollout was already at 50 percent of the traffic when the abort came
+    # (docs/engineering/canary-releases.md).
+    - pause: { duration: 90s }
+    - setWeight: 50
+    - pause: { duration: 60s }
+  analysis:
+    # The release name and the namespace of scripts/install-monitoring.sh.
+    prometheusAddress: http://monitoring-kube-prometheus-prometheus.monitoring.svc:9090
+    interval: 15s
+    # Time for Prometheus to discover the new pods and collect enough samples before the first reading.
+    initialDelay: 45s
+    # Readings that may be bad before the rollout is aborted. 2 means that the third bad reading aborts it.
+    failureLimit: 2
+    # Equal to the share of failures that the availability SLO already treats as a problem, with some margin.
+    maxErrorRatio: 0.02
+
+# Distributed tracing: every API request becomes a trace in Tempo, and its trace id is written into the log lines of the
+# request and returned in the X-Trace-Id header. Needs Tempo (scripts/install-tracing.sh). Off by default, because the
+# CI cluster has no Tempo and the application then runs exactly as before.
+tracing:
+  enabled: false
+  # The OTLP over HTTP endpoint of Tempo, in the namespace of the monitoring stack.
+  endpoint: http://tempo.monitoring.svc.cluster.local:4318
+  # The share of the traces that are kept, between 0 and 1. All of them is right for a drill and a small service. A busy
+  # service keeps a fraction, and keeps every trace that failed or was slow by sampling in a collector.
+  sampleRatio: "1.0"
+  # The namespace of Tempo, for the network policy.
+  namespace: monitoring
+
+# Default deny and an allow list of the connections that the application needs (templates/networkpolicy.yaml).
+# Only enforced by a network plugin that supports NetworkPolicy (Calico, Cilium). Off by default, because
+# the CI cluster (kind) and a default Minikube do not enforce it.
+networkPolicy:
+  enabled: false
+  # The namespaces of the ingress controller and of Prometheus, which may reach the backend.
+  ingressNamespace: ingress-nginx
+  monitoringNamespace: monitoring
+  # Used when postgres.operator is on: the namespace of the operator, and of the object store for the backups.
+  operatorNamespace: cnpg-system
+  objectStoreNamespace: object-store
 
 pdb:
   enabled: true

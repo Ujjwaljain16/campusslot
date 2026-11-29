@@ -18,3 +18,9 @@ Short records of the choices that shaped this project, with the options that I r
 | [0012](0012-attest-images-and-verify-before-deploy.md) | Attest every image and verify it before the deploy |
 | [0013](0013-range-operator-for-overlap-queries.md) | Ask "what overlaps this period" with a range operator and a GiST index |
 | [0014](0014-one-worker-per-pod-scale-with-pods.md) | One uvicorn worker per pod, and more capacity from more pods |
+| [0015](0015-canary-releases-judged-by-their-own-metrics.md) | Judge canary releases by their own metrics (v2) |
+| [0016](0016-admission-policy-and-default-deny-networking.md) | Enforce what may run, and what may talk, at the cluster (v2) |
+| [0017](0017-database-run-by-an-operator.md) | Let an operator run the database, with a replica and a continuous archive (v2) |
+| [0018](0018-link-metrics-traces-and-logs-by-trace-id.md) | Link metrics, traces and logs by one trace id (v2) |
+| [0019](0019-environments-as-directories-promotion-by-pull-request.md) | Environments as directories, and promotion by pull request (v2) |
+| [0020](0020-failures-as-hypotheses-under-load.md) | Break things on purpose, as hypotheses, under load (v2) |

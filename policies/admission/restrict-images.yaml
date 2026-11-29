@@ -1,0 +1,54 @@
+# Admission policy built into Kubernetes (ValidatingAdmissionPolicy, CEL, no controller to run).
+# In every namespace of the project (labelled app.kubernetes.io/part-of=campusslot: campusslot, and one per
+# environment, see k8s/environments.yaml), a pod may only run:
+#   - the project's own images, from ghcr.io/ujjwaljain16/campusslot-*, or the pinned postgres image,
+#   - the images of the CloudNativePG operator and its PostgreSQL, from ghcr.io/cloudnative-pg/ (only needed when
+#     postgres.operator.enabled is on: the database pods, their bootstrap container and the backup sidecar),
+#   - with an explicit tag that is not "latest", so that what runs can always be traced to a version.
+# Everything else is refused at admission, before a pod exists.
+#
+#   kubectl apply -f policies/admission/restrict-images.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: campusslot-restrict-images
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  variables:
+    - name: allowed
+      expression: >-
+        ['ghcr.io/ujjwaljain16/campusslot-', 'postgres:', 'ghcr.io/cloudnative-pg/']
+    - name: images
+      expression: >-
+        object.spec.containers.map(c, c.image) +
+        (has(object.spec.initContainers) ? object.spec.initContainers.map(c, c.image) : [])
+  validations:
+    - expression: >-
+        variables.images.all(i, variables.allowed.exists(p, i.startsWith(p)))
+      messageExpression: >-
+        'image not allowed in this namespace: ' +
+        variables.images.filter(i, !variables.allowed.exists(p, i.startsWith(p))).join(', ') +
+        '. Allowed prefixes: ' + variables.allowed.join(', ')
+      reason: Forbidden
+    - expression: >-
+        variables.images.all(i, i.contains(':') && !i.endsWith(':latest'))
+      message: 'an image needs an explicit tag, and the tag must not be latest'
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: campusslot-restrict-images
+spec:
+  policyName: campusslot-restrict-images
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        app.kubernetes.io/part-of: campusslot
