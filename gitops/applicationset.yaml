@@ -9,8 +9,8 @@
 #   kubectl apply -f gitops/applicationset.yaml           # all three
 #   python3 scripts/promote.py appset --envs dev,staging | kubectl apply -f -     # the laptop: without prod
 #
-# The branch that Argo CD follows is targetRevision. It is the v2 branch while the work is not merged, and main
-# after it is. The promotion pull requests are opened against the same branch.
+# The branch that Argo CD follows is targetRevision (main). The promotion pull requests are opened against the
+# same branch.
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
 metadata:
@@ -37,7 +37,7 @@ spec:
       project: default
       source:
         repoURL: https://github.com/Ujjwaljain16/campusslot.git
-        targetRevision: v2
+        targetRevision: main
         path: helm/campusslot
         helm:
           releaseName: campusslot

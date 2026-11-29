@@ -3,9 +3,9 @@ name: Drills (v2)
 # The drills of v2 on throw-away kind clusters of GitHub-hosted runners, so that no laptop is needed.
 # A drill runs when a branch named drill/<phase> is pushed, and only that phase runs:
 #
-#   git push origin v2:refs/heads/drill/phase1
+#   git push origin main:refs/heads/drill/phase1
 #
-# The workflow file is read from the pushed branch, so main (the submitted version) is never touched.
+# The workflow file is read from the pushed branch, and the branch that it was pushed from is never changed.
 # Every job saves its transcripts and the state of the cluster as an artifact. Numbers measured here come
 # from a shared runner (4 vCPU, 16 GB, one kind node): the documents say so next to every result.
 #

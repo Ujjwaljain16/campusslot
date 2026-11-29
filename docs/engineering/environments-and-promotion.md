@@ -31,7 +31,7 @@ Tested without a cluster: the rules against a throw-away git repository (a skipp
 
 ## How to run the drill
 
-The route that was used, with no laptop: push the branch `drill/phase5` (`git push -f origin v2:refs/heads/drill/phase5`). The job `phase5` of `.github/workflows/drills.yml` builds a kind cluster with an ingress controller, runs `setup`, `promote` and `drift`, and always runs `cleanup`, which deletes the temporary `promotion-drill` branch from GitHub (the job needs `contents: write` for that branch). On a laptop:
+The route that was used, with no laptop: push the branch `drill/phase5` (`git push -f origin main:refs/heads/drill/phase5`). The job `phase5` of `.github/workflows/drills.yml` builds a kind cluster with an ingress controller, runs `setup`, `promote` and `drift`, and always runs `cleanup`, which deletes the temporary `promotion-drill` branch from GitHub (the job needs `contents: write` for that branch). On a laptop:
 
 About 700 MB for Argo CD, plus a small application per environment (a backend, a frontend and a database each, no monitoring). The laptop runs dev and staging, and not prod (see the note in `gitops/envs/prod/values.yaml`).
 

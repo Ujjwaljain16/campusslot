@@ -33,7 +33,7 @@ The default stays a plain Deployment, because the CI deploy job tests that path.
 
 ## How to run the drill
 
-The route that was used, with no laptop: push the branch `drill/phase1` (`git push origin v2:refs/heads/drill/phase1`). The workflow `drills.yml` builds a kind cluster, installs the ingress, Prometheus and the Rollouts controller, deploys the chart with `rollout.enabled=true` (the control job with `false`) and runs the three drills. The transcripts are the artifacts of the run.
+The route that was used, with no laptop: push the branch `drill/phase1` (`git push origin main:refs/heads/drill/phase1`). The workflow `drills.yml` builds a kind cluster, installs the ingress, Prometheus and the Rollouts controller, deploys the chart with `rollout.enabled=true` (the control job with `false`) and runs the three drills. The transcripts are the artifacts of the run.
 
 On a laptop:
 

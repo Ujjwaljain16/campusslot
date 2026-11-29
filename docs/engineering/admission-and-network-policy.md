@@ -14,7 +14,7 @@ Status: **built, and the drill has run** on a kind cluster with Calico on a GitH
 
 ## How to run the drill
 
-The route that was used, with no laptop: push the branch `drill/phase2` (`git push -f origin v2:refs/heads/drill/phase2`), and the job `phase2` of `.github/workflows/drills.yml` builds a kind cluster without a network plugin (`ci/kind-calico.yaml`), installs Calico, the ingress and Prometheus, and runs the steps below.
+The route that was used, with no laptop: push the branch `drill/phase2` (`git push -f origin main:refs/heads/drill/phase2`), and the job `phase2` of `.github/workflows/drills.yml` builds a kind cluster without a network plugin (`ci/kind-calico.yaml`), installs Calico, the ingress and Prometheus, and runs the steps below.
 
 On a laptop: the network part needs a network plugin that enforces policy. On Minikube that means a Calico cluster, which uses more memory than the default network. Close heavy applications first.
 

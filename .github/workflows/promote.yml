@@ -3,10 +3,10 @@ name: Promote
 # Opens a pull request that moves a build to the next environment (gitops/envs/<env>/values.yaml). Merging the pull request is
 # the deployment: Argo CD follows Git. Nothing here touches a cluster.
 #
-#   gh workflow run promote.yml --ref v2 -f environment=dev                 # the newest build of the branch
-#   gh workflow run promote.yml --ref v2 -f environment=dev -f sha=<commit>
-#   gh workflow run promote.yml --ref v2 -f environment=staging             # what dev runs now
-#   gh workflow run promote.yml --ref v2 -f environment=prod                # what staging runs now
+#   gh workflow run promote.yml --ref main -f environment=dev               # the newest build of the branch
+#   gh workflow run promote.yml --ref main -f environment=dev -f sha=<commit>
+#   gh workflow run promote.yml --ref main -f environment=staging           # what dev runs now
+#   gh workflow run promote.yml --ref main -f environment=prod              # what staging runs now
 #
 # Three gates stand between a commit and prod: the image must carry a provenance attestation of the build workflow (dev),
 # the rules of scripts/promote.py must hold (a build is promoted one environment at a time), and a person has to review and

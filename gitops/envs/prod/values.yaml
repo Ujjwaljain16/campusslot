@@ -1,6 +1,6 @@
 # The prod environment: what staging runs, promoted by a pull request that changes nothing else and
 # needs an approval, and synchronised by hand (see gitops/applicationset.yaml). It is the environment that
-# uses everything that the phases of the v2 branch built: canary releases judged by the SLO, a database
+# uses everything that the phases of v2 built: canary releases judged by the SLO, a database
 # run by an operator with a replica and a continuous archive, tracing, and default deny networking.
 #
 # On a laptop this environment is declared and rendered in CI, but it is not deployed: it needs the Argo

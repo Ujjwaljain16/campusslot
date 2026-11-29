@@ -12,7 +12,7 @@ Every phase of v2 was written and tested as far as it can be without a cluster, 
 
 ## The CI route (used since phase 1)
 
-The drills can run on kind clusters of GitHub-hosted runners, with no load on the laptop: push `v2` to a branch named `drill/phaseN` (`git push -f origin v2:refs/heads/drill/phase1`), and the workflow `.github/workflows/drills.yml` runs that phase and saves the transcripts as artifacts (`gh run download <run-id>`). All six phases are ported and have run. Numbers from a runner are from a shared 4 vCPU machine, and the documents state it. Read the transcript of every job, not only its colour: the first run of phase 1 was green for a drill that had not run.
+The drills can run on kind clusters of GitHub-hosted runners, with no load on the laptop: push `main` to a branch named `drill/phaseN` (`git push -f origin main:refs/heads/drill/phase1`), and the workflow `.github/workflows/drills.yml` runs that phase and saves the transcripts as artifacts (`gh run download <run-id>`). All six phases are ported and have run. Numbers from a runner are from a shared 4 vCPU machine, and the documents state it. Read the transcript of every job, not only its colour: the first run of phase 1 was green for a drill that had not run.
 
 ## The order, and what to check first
 
@@ -37,4 +37,4 @@ For every drill:
 
 ## When all six have run
 
-The README of the repository gets a section for v2 that links the results, the numbers go into the summary of the project (the resume bullets are better with measured numbers than with predictions), and the branch can be merged into `main` after the course grading is finished. Until then, `main` stays as it was submitted (tag `v1.0-capstone`).
+That has happened: the README of the repository leads with the measured results, and v2 is merged into `main`. v1 stays reachable as the tag `v1.0-capstone`.

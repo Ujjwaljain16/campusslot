@@ -22,7 +22,7 @@ In v1 the database is one pod. Losing it means an outage for as long as it takes
 
 ## How to run the drills
 
-The route that was used, with no laptop: push the branch `drill/phase3` (`git push -f origin v2:refs/heads/drill/phase3`), and the job `phase3` of `.github/workflows/drills.yml` builds the cluster, installs the operator, cert-manager, the backup plugin and the object store, and runs the three drills. On a laptop:
+The route that was used, with no laptop: push the branch `drill/phase3` (`git push -f origin main:refs/heads/drill/phase3`), and the job `phase3` of `.github/workflows/drills.yml` builds the cluster, installs the operator, cert-manager, the backup plugin and the object store, and runs the three drills. On a laptop:
 
 About 1 GB more than the application alone needs, so close heavy applications first, and use a cluster of at least 3.5 GB.
 

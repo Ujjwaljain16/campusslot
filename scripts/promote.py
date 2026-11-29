@@ -5,7 +5,7 @@
     python3 scripts/promote.py promote --to dev --sha <commit>      # any build of this repository
     python3 scripts/promote.py promote --to staging                 # what dev runs now
     python3 scripts/promote.py promote --to prod                    # what staging runs now
-    python3 scripts/promote.py check --base origin/v2               # the rules, for a pull request
+    python3 scripts/promote.py check --base origin/main             # the rules, for a pull request
     python3 scripts/promote.py appset --envs dev,staging            # the ApplicationSet, only for those environments
 
 The state of an environment is two lines in gitops/envs/<env>/values.yaml: the tag of the backend image and the tag
@@ -224,7 +224,7 @@ def main() -> int:
     p.add_argument("--sha")
     p.set_defaults(func=promote)
     c = sub.add_parser("check")
-    c.add_argument("--base", help="the git ref that the change is compared with, for example origin/v2")
+    c.add_argument("--base", help="the git ref that the change is compared with, for example origin/main")
     c.set_defaults(func=check)
     a = sub.add_parser("appset")
     a.add_argument("--envs", default=",".join(ENVS))

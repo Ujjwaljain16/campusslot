@@ -1,8 +1,8 @@
 # CampusSlot v2
 
-`main` is the version that was submitted for the course (tag `v1.0-capstone`). This branch, `v2`, is where the project
-grows from "built and deployed" into a platform that releases, protects and recovers itself. Nothing here is merged into
-`main` until the course grading is finished.
+v1 (tag `v1.0-capstone`) is the version that was built and deployed. v2 is where the project grows into a platform that
+releases, protects and recovers itself. It was developed on the `v2` branch and merged into `main` after all six phases had
+run (tag `v2.0` marks the merge).
 
 ## Rules
 

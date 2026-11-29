@@ -22,7 +22,7 @@ Tested without a cluster: the 7 new tests in `backend/tests/test_tracing.py` che
 
 ## How to run the drill
 
-The route that was used, with no laptop: push the branch `drill/phase4` (`git push -f origin v2:refs/heads/drill/phase4`), and the job `phase4` of `.github/workflows/drills.yml` installs the monitoring stack, Tempo and the application on a kind cluster and runs the drill. On a laptop:
+The route that was used, with no laptop: push the branch `drill/phase4` (`git push -f origin main:refs/heads/drill/phase4`), and the job `phase4` of `.github/workflows/drills.yml` installs the monitoring stack, Tempo and the application on a kind cluster and runs the drill. On a laptop:
 
 About 400 MB more than the application and Prometheus alone. Close heavy applications first.
 
