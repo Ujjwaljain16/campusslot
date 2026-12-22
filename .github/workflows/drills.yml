@@ -171,7 +171,7 @@ jobs:
           { echo "### Phase 1, ${{ matrix.mode }}"; echo; echo '```'; cat evidence/environment.txt; echo '```';
             echo "Frontend page status counts while the drill ran:"; echo '```'; cat evidence/frontend-status-counts.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: phase1-${{ matrix.mode }}
@@ -295,7 +295,7 @@ jobs:
             { echo '```'; grep -E '^(PASS|FAIL|passed|skip)' "evidence/$f.txt" 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: phase2
@@ -404,7 +404,7 @@ jobs:
             { echo '```'; tail -n 25 "evidence/$f.txt" 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: phase3
@@ -519,7 +519,7 @@ jobs:
           kubectl logs -n campusslot -l app.kubernetes.io/component=backend --tail=40 > evidence/backend.log 2>&1 || true
           { echo '```'; tail -n 25 evidence/trace-drill.txt 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: phase4
@@ -598,7 +598,7 @@ jobs:
           PYTHON: python3
         run: scripts/gitops-drill.sh cleanup 2>&1 | tee evidence/cleanup.txt || true
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: phase5
@@ -756,7 +756,7 @@ jobs:
           [ -f evidence/overhead.txt ] && { echo '```' >> "$GITHUB_STEP_SUMMARY"; tail -n 25 evidence/overhead.txt >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"; }
           true
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: phase6-${{ matrix.session }}
