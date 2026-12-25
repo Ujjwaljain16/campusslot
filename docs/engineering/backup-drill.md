@@ -41,6 +41,10 @@ The RPO is a choice and not a property of the tool. A shorter schedule costs a l
 - **The backup is not encrypted by the application.** It relies on the volume. A production backup should be encrypted and access controlled.
 - **A restore of a large database takes longer than 4 seconds**, and I did not measure that, because the project has a few thousand rows at most.
 
+## Switching it on with `--wait`
+
+A storage class with `WaitForFirstConsumer` creates the volume when the first backup runs, and `helm upgrade --wait` (or `--atomic`) waits for that volume. With the 5 minute schedule of `values-dev.yaml` that only makes the first install slower. With the daily default the command runs into its timeout, and `--atomic` then rolls the release back. Start the first backup from a second terminal while Helm waits, with the `kubectl create job` command below. Once the volume exists, upgrades are not affected.
+
 ## How to repeat it
 
 ```bash

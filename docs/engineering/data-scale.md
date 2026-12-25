@@ -64,7 +64,7 @@ My first scale test covered the day view, the overlap check and the two statisti
 
 ## What did not change
 
-- **The total count is still linear.** `count(*)` of confirmed bookings on the statistics page reads the whole table: about 57 ms at 200 thousand rows (range 42 to 60 after the change). It is one number on a dashboard card. Options are a maintained counter, an estimate from the planner statistics, or dropping the number. I did not build any of them, because the cost is acceptable at this size and each option adds code that must stay correct.
+- **The total count is still linear.** `count(*)` of confirmed bookings on the statistics page reads the whole table: about 57 ms at 200 thousand rows (range 42 to 60 after the change). It is one number on a dashboard card. Options are a maintained counter, an estimate from the planner statistics, or dropping the number. I did not build any of them, because the cost is acceptable at this size and each option adds code that must stay correct. Since then each pod remembers the number for 30 seconds, because every open browser tab asks for it twice a minute. A change through the same pod is counted at once, and one through another pod shows up to 30 seconds later.
 - **Small tables got slightly slower.** At 1 thousand rows the overlap check takes 0.37 ms instead of 0.05 ms, because touching 12 buffers is cheaper than walking an index. At real campus volume, a few thousand bookings a year, both are far below anything a user can feel, so the honest summary is that this change is headroom for growth and not a fix for a slowness that exists today.
 
 ## What it costs
