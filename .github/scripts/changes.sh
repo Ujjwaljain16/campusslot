@@ -5,19 +5,27 @@
 # heavy jobs are skipped. A skipped job still counts as passed for the required checks of the
 # protected branch, and every other kind of file (including the workflow itself) runs everything.
 # When no base commit can be found, the answer is always "run everything".
+#
+# A pull request is compared with its base. A push is compared with the newest commit of the branch that has passed
+# this workflow, and not with the commit before the push: the run of that one may have failed, or may have been replaced
+# while it waited, and then a documentation change on top of it would turn the branch green with code that was
+# never tested.
 set -euo pipefail
 
 event="${GITHUB_EVENT_NAME:-}"
-zero="0000000000000000000000000000000000000000"
 base=""
 
 if [ "$event" = "pull_request" ]; then
   base="${PR_BASE_SHA:-}"
-elif [ "$event" = "push" ] && [ "${PUSH_BEFORE:-$zero}" != "$zero" ]; then
-  base="${PUSH_BEFORE}"
+elif [ "$event" = "push" ]; then
+  base="$(gh api -X GET "repos/${GITHUB_REPOSITORY}/actions/workflows/ci-cd.yml/runs" \
+    -f branch="$GITHUB_REF_NAME" -f event=push -f status=success -f per_page=1 \
+    --jq '.workflow_runs[0].head_sha // ""' || true)"
 fi
 
-if [ -z "$base" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+# After a forced push the old commit is not an ancestor any more, and says nothing about this one.
+if [ -z "$base" ] || ! git merge-base "$base" HEAD >/dev/null 2>&1 ||
+  { [ "$event" = "push" ] && ! git merge-base --is-ancestor "$base" HEAD; }; then
   echo "No base commit to compare with, so the full pipeline runs."
   echo "code=true" >> "$GITHUB_OUTPUT"
   exit 0

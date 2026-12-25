@@ -47,7 +47,7 @@ cp "$WORK/.dockerignore" "$WORK/backend/.dockerignore"; cp "$WORK/.dockerignore"
 
 echo "### Image metrics, $(date '+%Y-%m-%d %H:%M:%S'), docker $(docker version --format '{{.Server.Version}}')"
 echo "pulling the base images first, so that the build times do not include their download"
-for image in python:3.12-slim python:3.12 node:26-alpine node:26 nginxinc/nginx-unprivileged:1.30-alpine; do
+for image in python:3.12-slim python:3.12 node:26-alpine node:26 nginxinc/nginx-unprivileged:1.31-alpine; do
   docker image inspect "$image" > /dev/null 2>&1 || PULLED="$PULLED $image"
   docker pull -q "$image" > /dev/null 2>&1 || echo "  could not pull $image now, the local copy is used if there is one"
 done
