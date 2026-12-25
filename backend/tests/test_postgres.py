@@ -25,6 +25,7 @@ from app.db import get_db
 from app.main import app
 from app.models import Booking
 from app.routes import bookings as bookings_routes
+from app.schema_version import known_revisions
 
 pytestmark = pytest.mark.postgres
 
@@ -117,7 +118,7 @@ def test_migrations_create_the_schema_the_constraint_and_the_seed_rooms(pg_engin
     assert {"rooms", "bookings", "alembic_version"} <= tables
     assert constraint == "x"  # 'x' is PostgreSQL's code for an EXCLUDE constraint
     assert seeded >= 6
-    assert version == "0004"
+    assert version == known_revisions()[0]
     with pg_engine.connect() as connection:
         range_index = connection.execute(
             text("SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_bookings_time_range'")
@@ -321,3 +322,76 @@ def test_overlap_queries_are_answered_from_an_index_on_a_large_table(pg_engine):
 
     with pg_engine.begin() as connection:
         connection.execute(text("DELETE FROM bookings"))
+
+
+def test_malformed_values_never_reach_postgresql(pg_client, pg_engine):
+    """SQLite accepts all of these, so only the real database shows the difference."""
+    good = payload(first_room_id(pg_engine), "10:00", "11:00")
+    assert pg_client.post("/api/bookings", json={**good, "purpose": "a\x00b"}).status_code == 422
+    assert pg_client.post("/api/bookings", json={**good, "room_id": 2**31}).status_code == 422
+    assert pg_client.get(f"/api/bookings/{2**31}").status_code == 422
+    assert pg_client.get(f"/api/rooms/{2**31}").status_code == 422
+    assert pg_client.get(f"/api/bookings?offset={2**63}").status_code == 422
+
+
+def test_deleting_a_room_while_it_is_booked_gives_clear_answers(pg_client):
+    seen = set()
+    for i in range(25):
+        room = {"name": f"race {i}", "building": "b", "capacity": 1, "kind": "lab"}
+        room_id = pg_client.post("/api/rooms", json=room).json()["id"]
+        barrier = threading.Barrier(2)
+
+        def book(room_id=room_id, barrier=barrier):
+            barrier.wait()
+            body = payload(room_id, "10:00", "11:00")
+            return "book", pg_client.post("/api/bookings", json=body).status_code
+
+        def remove(room_id=room_id, barrier=barrier):
+            barrier.wait()
+            return "delete", pg_client.delete(f"/api/rooms/{room_id}").status_code
+
+        with ThreadPoolExecutor(2) as pool:
+            result = {f.result() for f in (pool.submit(book), pool.submit(remove))}
+        assert result in ({("book", 201), ("delete", 409)}, {("book", 404), ("delete", 204)})
+        seen |= result
+    assert seen
+
+
+def test_the_database_refuses_a_deleted_room_even_after_the_check(
+    pg_client, pg_engine, monkeypatch
+):
+    """The race above, without depending on timing."""
+    monkeypatch.setattr(bookings_routes, "_require_room", lambda *a, **k: None)
+    response = pg_client.post("/api/bookings", json=payload(999_999, "10:00", "11:00"))
+    assert response.status_code == 404
+
+
+def test_simultaneous_edits_of_one_booking_do_not_overwrite_each_other(pg_client, pg_engine):
+    room_id = first_room_id(pg_engine)
+    booking = pg_client.post("/api/bookings", json=payload(room_id, "10:00", "11:00")).json()
+    workers = 6
+    barrier = threading.Barrier(workers)
+
+    def edit(i):
+        body = {**payload(room_id, "10:00", "11:00"), "purpose": f"edit {i}", "version": 1}
+        barrier.wait()
+        return pg_client.put(f"/api/bookings/{booking['id']}", json=body).status_code
+
+    with ThreadPoolExecutor(workers) as pool:
+        assert sorted(pool.map(edit, range(workers))) == [200] + [409] * (workers - 1)
+    assert pg_client.get(f"/api/bookings/{booking['id']}").json()["version"] == 2
+
+
+def test_the_previous_release_can_still_insert_after_the_migration(pg_engine):
+    """It does not know the new columns, and it keeps running during a rolling update."""
+    with pg_engine.begin() as connection:
+        connection.execute(text("DELETE FROM bookings"))
+        version = connection.execute(
+            text(
+                "INSERT INTO bookings (room_id, purpose, booked_by, start_time, end_time, status) "
+                "VALUES (:r, 'x', 'y', now(), now() + interval '1 hour', 'confirmed') "
+                "RETURNING version"
+            ),
+            {"r": first_room_id(pg_engine)},
+        ).scalar_one()
+    assert version == 1
