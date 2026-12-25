@@ -47,7 +47,7 @@ experiments with recorded predictions, measurements, and transcripts.
 | Canary deployment | **95% fewer failed requests** during a faulty release |
 | PostgreSQL failover | **0 of 961 acknowledged writes lost** across four runs |
 | Point-in-time recovery | **709/709 rows restored in 53 seconds** |
-| CI/CD delivery time | **148 seconds** median from push to deployment |
+| CI/CD delivery time | **214 seconds** median from push to deployment |
 | Network isolation | **6/6 connectivity checks passed** |
 | Failure testing | **6/6 game day scenarios passed** |
 | Infrastructure provisioning | **48 AWS resources** provisioned and destroyed through Terraform |
@@ -310,7 +310,8 @@ flowchart LR
 | Deployment | Commit-tagged images deployed to Kubernetes |
 | Validation | Post-deployment smoke tests |
 
-**Median delivery time:** 148 seconds from push to deployment.
+**Median delivery time:** 214 seconds from push to deployment, over 15
+pushes to `main` (range 146 to 245).
 
 Documentation-only changes skip expensive pipeline stages.
 
