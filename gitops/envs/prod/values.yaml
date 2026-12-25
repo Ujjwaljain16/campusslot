@@ -20,6 +20,12 @@ frontend:
 
 ingress:
   host: campusslot.test
+  requestsPerSecond: 20
+  exposeApiDocs: false
+  tls:
+    # Created in the cluster (by cert-manager, for example), never from Git.
+    - secretName: campusslot-tls
+      hosts: [campusslot.test]
 
 # The HPA replaces the fixed replica count of the backend. Canary releases need the Rollouts controller.
 hpa:

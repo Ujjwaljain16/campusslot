@@ -42,8 +42,8 @@ spec:
         helm:
           releaseName: campusslot
           valueFiles:
-            - values-dev.yaml
-            # What makes this environment: the image tags (the promotion changes these) and its settings.
+            # On top of the defaults of the chart, only what makes this environment: the image tags (the promotion
+            # changes these) and its settings. values-dev.yaml is for a laptop, and must not leak into prod.
             - "../../gitops/envs/{{.env}}/values.yaml"
       destination:
         server: https://kubernetes.default.svc
