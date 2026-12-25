@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { ApiError, api } from "../lib/api";
-import { formatRange, isoToLocalParts, localToIso, offsetForDay } from "../lib/time";
+import { formatRange, isoToLocalParts, localToIso, shiftDay } from "../lib/time";
 
 const BOOKED_BY_KEY = "campusslot.bookedBy";
 const pad = (n) => String(n).padStart(2, "0");
@@ -14,27 +14,28 @@ function rememberedName() {
   }
 }
 
-function describeFailure(error, date) {
+function describeFailure(error) {
   if (error instanceof ApiError && error.status === 409 && error.detail?.conflicting_booking) {
     const other = error.detail.conflicting_booking;
-    const range = formatRange(other.start_time, other.end_time, offsetForDay(date));
+    const range = formatRange(other.start_time, other.end_time);
     return `That time overlaps an existing booking (${range}) made by ${other.booked_by} for "${other.purpose}".`;
   }
   return error instanceof Error ? error.message : "Something went wrong. Please try again.";
 }
 
-export default function BookingDialog({ rooms, day, booking, roomId, startHour, onClose, onSaved }) {
+export default function BookingDialog({ rooms, day, booking, roomId, startHour, onClose, onSaved, onRejected }) {
   const dialogRef = useRef(null);
   const editing = Boolean(booking);
 
-  const startParts = editing ? isoToLocalParts(booking.start_time, offsetForDay(day)) : null;
-  const endParts = editing ? isoToLocalParts(booking.end_time, offsetForDay(day)) : null;
+  const startParts = editing ? isoToLocalParts(booking.start_time) : null;
+  const endParts = editing ? isoToLocalParts(booking.end_time) : null;
   const firstHour = startHour ?? 9;
 
   const [room, setRoom] = useState(String(booking?.room_id ?? roomId ?? rooms[0]?.id ?? ""));
   const [purpose, setPurpose] = useState(booking?.purpose ?? "");
   const [bookedBy, setBookedBy] = useState(booking?.booked_by ?? rememberedName());
   const [date, setDate] = useState(startParts?.date ?? day);
+  const [endDate, setEndDate] = useState(endParts?.date ?? day);
   const [start, setStart] = useState(startParts?.time ?? `${pad(firstHour)}:00`);
   const [end, setEnd] = useState(endParts?.time ?? `${pad(firstHour + 1)}:00`);
   const [error, setError] = useState(null);
@@ -44,14 +45,19 @@ export default function BookingDialog({ rooms, day, booking, roomId, startHour, 
     dialogRef.current?.showModal();
   }, []);
 
+  function handleDateChange(next) {
+    // The end moves along: the same day, or the next one for a booking that runs past midnight.
+    if (next) setEndDate(endDate === date ? next : shiftDay(next, 1));
+    setDate(next);
+  }
+
   function buildPayload() {
-    const offset = offsetForDay(date);
     return {
       room_id: Number(room),
       purpose: purpose.trim(),
       booked_by: bookedBy.trim(),
-      start_time: localToIso(date, start, offset),
-      end_time: localToIso(date, end, offset),
+      start_time: localToIso(date, start),
+      end_time: localToIso(endDate, end),
     };
   }
 
@@ -62,14 +68,16 @@ export default function BookingDialog({ rooms, day, booking, roomId, startHour, 
       await action();
       onSaved(successMessage);
     } catch (failure) {
-      setError(describeFailure(failure, date));
+      setError(describeFailure(failure));
       setBusy(false);
+      onRejected();
     }
   }
 
   function handleSubmit(event) {
     event.preventDefault();
-    if (end <= start) {
+    const payload = buildPayload();
+    if (payload.end_time <= payload.start_time) {
       setError("The end time must be after the start time.");
       return;
     }
@@ -78,16 +86,15 @@ export default function BookingDialog({ rooms, day, booking, roomId, startHour, 
     } catch {
       /* storage can be unavailable in private windows; remembering the name is optional */
     }
-    const payload = buildPayload();
     if (editing) {
-      run(() => api.updateBooking(booking.id, { ...payload, status: "confirmed" }), "Booking updated");
+      run(() => api.updateBooking(booking.id, { ...payload, status: "confirmed", version: booking.version }), "Booking updated");
     } else {
       run(() => api.createBooking(payload), "Booking confirmed");
     }
   }
 
   function handleCancelBooking() {
-    run(() => api.updateBooking(booking.id, { ...buildPayload(), status: "cancelled" }), "Booking cancelled");
+    run(() => api.cancelBooking(booking.id), "Booking cancelled");
   }
 
   function handleDelete() {
@@ -147,11 +154,15 @@ export default function BookingDialog({ rooms, day, booking, roomId, startHour, 
         <div className="field-row">
           <label>
             Date
-            <input type="date" value={date} onChange={(event) => setDate(event.target.value)} required />
+            <input type="date" value={date} onChange={(event) => handleDateChange(event.target.value)} required />
           </label>
           <label>
             From
             <input type="time" step="900" value={start} onChange={(event) => setStart(event.target.value)} required />
+          </label>
+          <label>
+            Until date
+            <input type="date" min={date} value={endDate} onChange={(event) => setEndDate(event.target.value)} required />
           </label>
           <label>
             To

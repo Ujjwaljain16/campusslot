@@ -7,7 +7,6 @@ export default function Timeline({
   day,
   openHour,
   closeHour,
-  tzOffset,
   onBookRoom,
   onSlotClick,
   onEditBooking,
@@ -64,7 +63,7 @@ export default function Timeline({
               style={{ "--slots": labels.length }}
             >
               {roomBookings.map((booking) => {
-                const position = blockPosition(booking, day, openHour, closeHour, tzOffset);
+                const position = blockPosition(booking, day, openHour, closeHour);
                 if (!position) return null;
                 return (
                   <button
@@ -78,7 +77,7 @@ export default function Timeline({
                       onEditBooking(booking);
                     }}
                   >
-                    <span className="block-time">{formatRange(booking.start_time, booking.end_time, tzOffset)}</span>
+                    <span className="block-time">{formatRange(booking.start_time, booking.end_time)}</span>
                     <span className="block-purpose">{booking.purpose}</span>
                   </button>
                 );
@@ -90,7 +89,7 @@ export default function Timeline({
               {roomBookings.map((booking) => (
                 <li key={booking.id}>
                   <button type="button" className="list-booking" onClick={() => onEditBooking(booking)}>
-                    <strong>{formatRange(booking.start_time, booking.end_time, tzOffset)}</strong>
+                    <strong>{formatRange(booking.start_time, booking.end_time)}</strong>
                     <span>
                       {booking.purpose} ({booking.booked_by})
                     </span>

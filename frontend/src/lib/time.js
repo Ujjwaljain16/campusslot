@@ -1,5 +1,6 @@
-// Pure date helpers. Every function that depends on a timezone takes the offset explicitly
-// (minutes the viewer is ahead of UTC) so the behaviour is deterministic and easy to test.
+// Pure date helpers. A function that depends on a timezone uses the one of the browser, with the offset
+// that is in effect at that moment, so a day on which the clocks change is right too. The tests can pass
+// a fixed offset instead (minutes the viewer is ahead of UTC).
 
 const pad = (n) => String(n).padStart(2, "0");
 
@@ -9,6 +10,12 @@ export function toDateString(date) {
 
 export function todayString() {
   return toDateString(new Date());
+}
+
+// The IANA name, for example "Europe/Berlin", or undefined when the browser does not know it.
+export function viewerZone() {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return zone === "Etc/Unknown" ? undefined : zone;
 }
 
 export function shiftDay(dateString, days) {
@@ -26,6 +33,7 @@ export function offsetForDay(dateString) {
 function localToEpoch(dateString, timeString, offsetMinutes) {
   const [y, m, d] = dateString.split("-").map(Number);
   const [hh, mm] = timeString.split(":").map(Number);
+  if (offsetMinutes === undefined) return new Date(y, m - 1, d, hh, mm).getTime();
   return Date.UTC(y, m - 1, d, hh, mm) - offsetMinutes * 60000;
 }
 
@@ -33,7 +41,7 @@ export function localToIso(dateString, timeString, offsetMinutes) {
   return new Date(localToEpoch(dateString, timeString, offsetMinutes)).toISOString();
 }
 
-export function isoToLocalParts(iso, offsetMinutes) {
+export function isoToLocalParts(iso, offsetMinutes = -new Date(iso).getTimezoneOffset()) {
   const shifted = new Date(new Date(iso).getTime() + offsetMinutes * 60000);
   const hours = shifted.getUTCHours();
   const minutes = shifted.getUTCMinutes();
@@ -49,12 +57,19 @@ export function formatRange(startIso, endIso, offsetMinutes) {
   return `${start} to ${end}`;
 }
 
+// Minutes on the wall clock from the midnight that starts the given local day. Negative on the day before.
+function wallClockMinutes(iso, dateString, offsetMinutes) {
+  const local = isoToLocalParts(iso, offsetMinutes);
+  const days = (Date.parse(local.date) - Date.parse(dateString)) / 86400000;
+  const [hh, mm] = local.time.split(":").map(Number);
+  return days * 1440 + hh * 60 + mm;
+}
+
 // Where a booking sits on a timeline that spans [openHour, closeHour) of the given local day.
 // Returns null when it lies completely outside the window.
 export function blockPosition(booking, dateString, openHour, closeHour, offsetMinutes) {
-  const midnight = localToEpoch(dateString, "00:00", offsetMinutes);
-  const startMin = (new Date(booking.start_time).getTime() - midnight) / 60000;
-  const endMin = (new Date(booking.end_time).getTime() - midnight) / 60000;
+  const startMin = wallClockMinutes(booking.start_time, dateString, offsetMinutes);
+  const endMin = wallClockMinutes(booking.end_time, dateString, offsetMinutes);
   const windowStart = openHour * 60;
   const windowEnd = closeHour * 60;
   if (endMin <= windowStart || startMin >= windowEnd) return null;
