@@ -4,12 +4,16 @@ check for lost writes, against a small fake service that can have an outage and 
     python3 -m unittest discover -s scripts/tests -v
 """
 
+import argparse
 import importlib.util
+import io
 import json
 import sys
+import tempfile
 import threading
 import time
 import unittest
+from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -20,6 +24,7 @@ spec = importlib.util.spec_from_file_location("gameday", SCRIPTS / "gameday.py")
 gameday = importlib.util.module_from_spec(spec)
 sys.modules["gameday"] = gameday
 spec.loader.exec_module(gameday)
+from gamedaylib import cluster, measure, overhead, scenarios  # noqa: E402  (the path is set above)
 
 
 class FakeService:
@@ -28,6 +33,7 @@ class FakeService:
     def __init__(self):
         self.outage = None  # (from_second, to_second) of the service, during which reads answer 503
         self.lost_ids: set[int] = set()
+        self.lookups_fail = 0  # this many questions about a booking are answered with 503
         self.next_id = 1
         self.started = time.time()
         self.lock = threading.Lock()
@@ -54,6 +60,10 @@ class FakeService:
                     self._send(503 if self._down() else 200, b"[]")
                 elif self.path.startswith("/api/bookings/"):
                     booking_id = int(self.path.rsplit("/", 1)[1])
+                    if service.lookups_fail > 0:
+                        service.lookups_fail -= 1
+                        self._send(503)
+                        return
                     self._send(404 if booking_id in service.lost_ids else 200)
                 else:
                     self._send(404)
@@ -80,14 +90,14 @@ class FakeService:
 
 class StatisticsTests(unittest.TestCase):
     def test_the_longest_gap_is_the_longest_stretch_without_an_answer(self):
-        self.assertAlmostEqual(gameday.longest_gap([1, 2, 3, 8, 9], 0, 10), 5.0)
+        self.assertAlmostEqual(measure.longest_gap([1, 2, 3, 8, 9], 0, 10), 5.0)
 
     def test_the_start_and_the_end_of_the_window_count(self):
-        self.assertAlmostEqual(gameday.longest_gap([5], 0, 6), 5.0)
-        self.assertAlmostEqual(gameday.longest_gap([1], 0, 10), 9.0)
+        self.assertAlmostEqual(measure.longest_gap([5], 0, 6), 5.0)
+        self.assertAlmostEqual(measure.longest_gap([1], 0, 10), 9.0)
 
     def test_no_answers_at_all_is_one_gap_as_long_as_the_window(self):
-        self.assertAlmostEqual(gameday.longest_gap([], 0, 7), 7.0)
+        self.assertAlmostEqual(measure.longest_gap([], 0, 7), 7.0)
 
     def test_percentages_of_a_run(self):
         o = gameday.Observed(reads=200, failed=10, slow=19)
@@ -95,8 +105,8 @@ class StatisticsTests(unittest.TestCase):
         self.assertAlmostEqual(o.slow_pct, 10.0)  # of the 190 that were answered
 
     def test_percentile(self):
-        self.assertEqual(gameday.percentile([1, 2, 3, 4, 5], 0.5), 3)
-        self.assertEqual(gameday.percentile([], 0.5), 0.0)
+        self.assertEqual(measure.percentile([1, 2, 3, 4, 5], 0.5), 3)
+        self.assertEqual(measure.percentile([], 0.5), 0.0)
 
 
 class VerdictTests(unittest.TestCase):
@@ -184,19 +194,19 @@ class OverheadTests(unittest.TestCase):
         return [{"rps": 100.0, "p50": 5.0, "p95": p} for p in p95s]
 
     def test_a_difference_inside_the_noise_is_not_called_a_cost(self):
-        lines = gameday.summarize_overhead(
+        lines = overhead.summarize_overhead(
             {"off": self.runs([20.0, 24.0, 22.0]), "ratio 1": self.runs([23.0, 21.0, 22.5])}
         )
         self.assertTrue(any("not distinguishable from the noise" in line for line in lines), lines)
 
     def test_a_difference_above_the_noise_is_called_a_cost(self):
-        lines = gameday.summarize_overhead(
+        lines = overhead.summarize_overhead(
             {"off": self.runs([20.0, 20.5, 20.2]), "ratio 1": self.runs([30.0, 31.0, 30.5])}
         )
         self.assertTrue(any("a cost" in line for line in lines), lines)
 
     def test_the_noise_of_the_runs_with_tracing_off_is_reported(self):
-        lines = gameday.summarize_overhead({"off": self.runs([20.0, 22.0]), "ratio 1": self.runs([21.0, 21.0])})
+        lines = overhead.summarize_overhead({"off": self.runs([20.0, 22.0]), "ratio 1": self.runs([21.0, 21.0])})
         self.assertTrue(any("noise of this measurement" in line for line in lines))
 
 
@@ -264,6 +274,96 @@ class OrchestrationTests(unittest.TestCase):
         observed, checks = gameday.run_scenario(self.ctx, s, first_slot=0)
         self.assertIn("injection failed", observed.aborted)
         self.assertFalse(all(ok for _, ok, _ in checks))
+
+
+    def test_the_time_of_a_slow_injection_belongs_to_the_recovery(self):
+        s = self.scenario(lambda ctx: time.sleep(2), lambda ctx: True, gameday.Hypothesis(max_recovery_s=1))
+        observed, checks = gameday.run_scenario(self.ctx, s, first_slot=0)
+        self.assertGreaterEqual(observed.recovery_s, 2)
+        self.assertFalse(all(ok for _, ok, _ in checks))
+
+
+class LostWriteTests(unittest.TestCase):
+    """An answer that is not a clear yes must never be counted as a booking that is still there."""
+
+    def setUp(self):
+        self.service = FakeService()
+
+    def tearDown(self):
+        self.service.close()
+
+    def verify(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "writes.json"
+            path.write_text(json.dumps({"acknowledged": [{"id": i, "at": i} for i in range(1, 6)]}))
+            out = io.StringIO()
+            with redirect_stdout(out), mock.patch.object(measure.writeprobe.time, "sleep"):
+                code = measure.writeprobe.verify(argparse.Namespace(base=self.service.base, file=str(path)))
+        return code, out.getvalue()
+
+    def test_a_service_that_only_answers_503_proves_nothing(self):
+        self.service.lookups_fail = 1000
+        code, out = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("still present: 0, LOST: 0, UNVERIFIED: 5", out)
+        with mock.patch.object(measure.writeprobe.time, "sleep"):
+            self.assertEqual(gameday.count_lost(self.service.base, [1, 2, 3]), 3)
+
+    def test_a_service_that_is_still_coming_back_is_asked_again(self):
+        self.service.lookups_fail = 2
+        code, out = self.verify()
+        self.assertEqual(code, 0)
+        self.assertIn("still present: 5, LOST: 0, UNVERIFIED: 0", out)
+
+    def test_a_booking_that_is_gone_is_lost(self):
+        self.service.lost_ids = {3}
+        code, out = self.verify()
+        self.assertEqual(code, 1)
+        self.assertIn("still present: 4, LOST: 1, UNVERIFIED: 0", out)
+
+
+class InjectionTests(unittest.TestCase):
+    """A failure that was never injected must not be reported as a failure that was survived."""
+
+    def test_a_kubectl_that_fails_stops_the_injection(self):
+        pod = {"metadata": {"name": "p"}, "spec": {"nodeName": "n"}}
+        ctx = gameday.Context()
+        with (
+            mock.patch.object(cluster, "sh", return_value=(1, "")),
+            mock.patch.object(scenarios, "backend_pods", return_value=[pod]),
+            mock.patch.object(scenarios, "database_nodes", return_value=set()),
+        ):
+            for inject in (
+                scenarios.kill_backend_pod,
+                scenarios.kill_database_pod,
+                scenarios.kill_primary,
+                scenarios.drain_busiest_node,
+            ):
+                with self.assertRaises(RuntimeError, msg=inject.__name__):
+                    inject(ctx)
+
+
+class VerdictOfTheGameDayTests(unittest.TestCase):
+    HELD = [("x", True, "")]
+
+    def rows(self, *skipped):
+        return [{"name": f"s{i}", "skipped": s, "checks": [] if s else self.HELD} for i, s in enumerate(skipped)]
+
+    def test_scenarios_that_do_not_apply_are_fine_when_another_one_ran(self):
+        self.assertEqual(gameday.verdict([], self.rows("", "the cluster has one node"), ""), [])
+
+    def test_a_game_day_that_ran_nothing_failed(self):
+        self.assertEqual(gameday.verdict([], self.rows("one node"), ""), ["no scenario was run"])
+
+    def test_a_system_that_was_not_healthy_is_a_failure(self):
+        problems = gameday.verdict([], self.rows("", "not steady: 0 of 2 backend pods are ready"), "")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("not steady", problems[0])
+
+    def test_stopping_early_is_a_failure_that_names_what_was_not_run(self):
+        problems = gameday.verdict(gameday.SCENARIOS[:2], self.rows(""), "s0")
+        self.assertEqual(len(problems), 1)
+        self.assertIn(gameday.SCENARIOS[1].name, problems[0])
 
 
 class ScenarioTests(unittest.TestCase):
