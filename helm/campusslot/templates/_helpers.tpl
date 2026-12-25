@@ -71,3 +71,22 @@ capabilities:
   drop:
     - ALL
 {{- end -}}
+
+{{/* The egress rule of a pod that calls the database: the pods of this release, or an address outside the cluster. */}}
+{{- define "campusslot.databaseEgress" -}}
+{{- if .Values.postgres.enabled -}}
+- to:
+    - podSelector:
+        matchLabels:
+          {{- include "campusslot.selectorLabels" (dict "root" . "component" "postgres") | nindent 10 }}
+  ports:
+    - { protocol: TCP, port: 5432 }
+{{- else -}}
+{{- $external := .Values.networkPolicy.externalDatabase -}}
+- to:
+    - ipBlock:
+        cidr: {{ required "networkPolicy.externalDatabase.cidr is required when the database is outside the cluster (postgres.enabled=false): without it the policies would cut it off" $external.cidr }}
+  ports:
+    - { protocol: TCP, port: {{ $external.port }} }
+{{- end -}}
+{{- end -}}

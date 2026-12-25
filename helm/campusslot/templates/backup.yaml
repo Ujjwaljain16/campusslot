@@ -57,23 +57,18 @@ spec:
                 - |
                   set -eu
                   file="/backups/{{ .Values.postgres.database }}-$(date -u +%Y%m%dT%H%M%SZ).dump"
-                  pg_dump --format=custom --no-owner --file="$file.partial"
+                  pg_dump --dbname="postgresql://${DATABASE_URL#*://}" --format=custom --no-owner --file="$file.partial"
                   mv "$file.partial" "$file"
                   echo "wrote $file ($(wc -c < "$file") bytes)"
                   ls -1t /backups/*.dump | tail -n +{{ add1 .Values.backup.keep }} | xargs -r rm -f
                   echo "kept: $(ls -1 /backups/*.dump | wc -l) backup(s)"
               env:
-                - name: PGHOST
-                  value: {{ include "campusslot.databaseHost" . }}
-                - name: PGDATABASE
-                  value: {{ .Values.postgres.database | quote }}
-                - name: PGUSER
-                  value: {{ .Values.postgres.username | quote }}
-                - name: PGPASSWORD
+                # The same connection string as the backend, so an existing Secret needs no other key.
+                - name: DATABASE_URL
                   valueFrom:
                     secretKeyRef:
                       name: {{ include "campusslot.databaseSecretName" . }}
-                      key: POSTGRES_PASSWORD
+                      key: {{ .Values.database.secretKey }}
               resources:
                 {{- toYaml .Values.backup.resources | nindent 16 }}
               securityContext:

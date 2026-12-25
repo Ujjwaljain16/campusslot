@@ -2,7 +2,8 @@
 # Runs "alembic upgrade head" once per release revision, so two backend replicas never try to
 # migrate the same database at the same time. It is an ordinary resource (not a Helm hook) because
 # the database is created by this same release. The backend readiness probe stays unready until the
-# schema exists, so "helm --wait" finishes only after the migration has really completed.
+# schema is at the newest revision that the build knows, so "helm --wait" finishes only after the
+# migration has really completed.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -43,17 +44,23 @@ spec:
         - name: migrate
           image: {{ include "campusslot.backendImage" . | quote }}
           imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
-          # PostgreSQL may still be starting, so retry for up to a minute before giving up.
+          # PostgreSQL may still be starting, so wait for up to a minute until it answers. A migration that
+          # fails is not repeated here: its error is the last thing in the log.
+          # The logic is here and not in the image, because the chart also deploys older images.
           command:
             - sh
             - -c
             - |
               i=0
-              until alembic upgrade head; do
+              until out="$(alembic current 2>&1)"; do
+                case "$out" in *"Can't locate revision"*)
+                  echo "the schema comes from a newer build (this is a rollback): nothing to migrate"; exit 0 ;;
+                esac
                 i=$((i + 1))
-                if [ "$i" -ge 30 ]; then echo "migration failed" >&2; exit 1; fi
+                if [ "$i" -ge 30 ]; then echo "$out" >&2; echo "the database did not answer" >&2; exit 1; fi
                 echo "database not ready, retrying ($i/30)"; sleep 2
               done
+              alembic upgrade head
           env:
             - name: DATABASE_URL
               valueFrom:
