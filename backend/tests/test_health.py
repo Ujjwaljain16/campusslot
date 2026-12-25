@@ -1,8 +1,16 @@
-from sqlalchemy import create_engine
+import inspect
+import socket
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app import db
+from app.config import Settings
 from app.db import get_db
 from app.main import app
 
@@ -48,6 +56,52 @@ def test_ready_returns_503_until_the_schema_has_been_migrated(client):
     response = client.get("/ready")
     assert response.status_code == 503
     assert "not migrated" in response.json()["detail"]
+
+
+def _set_revision(db_session, revision):
+    db_session.execute(text("UPDATE alembic_version SET version_num = :r"), {"r": revision})
+    db_session.commit()
+
+
+def test_ready_returns_503_while_an_older_schema_is_in_place(client, db_session):
+    """During an upgrade the tables are there, but the newest migration has not run yet."""
+    _set_revision(db_session, "0001")
+    response = client.get("/ready")
+    assert response.status_code == 503
+    assert "not migrated" in response.json()["detail"]
+
+
+def test_ready_accepts_a_schema_from_a_newer_build(client, db_session):
+    """Otherwise a migration would take the old pods out of service, and a rollback would never
+    become ready."""
+    _set_revision(db_session, "9999")
+    assert client.get("/ready").status_code == 200
+
+
+@pytest.fixture()
+def hanging_database(monkeypatch):
+    """A server that accepts connections and never answers, like a database host that is stuck."""
+    server = socket.create_server(("127.0.0.1", 0))
+    url = f"postgresql+psycopg://u:p@127.0.0.1:{server.getsockname()[1]}/x"
+    monkeypatch.setattr(db, "get_settings", lambda: Settings(database_url=url))
+    monkeypatch.setattr(db, "_engine", None)
+    monkeypatch.setattr(db, "_session_factory", None)
+    yield
+    server.close()
+
+
+def test_a_hanging_database_is_given_up_after_seconds(hanging_database):
+    began = time.monotonic()
+    response = TestClient(app).get("/api/rooms")
+    assert response.status_code == 503
+    assert time.monotonic() - began < 10
+
+
+def test_probes_and_metrics_do_not_wait_for_a_worker_thread():
+    """Requests that wait for a hanging database can hold every worker thread."""
+    endpoints = {r.path: r.endpoint for r in app.routes if hasattr(r, "endpoint")}
+    assert inspect.iscoroutinefunction(endpoints["/health"])
+    assert inspect.iscoroutinefunction(endpoints["/metrics"])
 
 
 def test_liveness_stays_ok_even_when_database_is_down(client):

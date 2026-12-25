@@ -1,7 +1,11 @@
 import json
 import logging
 
+from fastapi.testclient import TestClient
+
+from app.db import get_db
 from app.logging_config import JsonFormatter
+from app.main import app
 
 
 def _record(message: str, **extra) -> logging.LogRecord:
@@ -55,3 +59,17 @@ def test_rejected_booking_is_logged_with_the_layer(client, room, caplog):
     assert len(rejected) == 1
     assert rejected[0].layer == "application"
     assert rejected[0].blocking_booking_id is not None
+
+
+def test_a_request_that_crashes_still_writes_a_request_line(client, caplog):
+    def crash():
+        raise RuntimeError("a bug")
+        yield  # pragma: no cover
+
+    app.dependency_overrides[get_db] = crash
+    with caplog.at_level(logging.INFO, logger="campusslot"):
+        response = TestClient(app, raise_server_exceptions=False).get("/api/rooms")
+
+    assert response.status_code == 500
+    lines = [r for r in caplog.records if r.getMessage() == "request"]
+    assert [(r.path, r.status) for r in lines] == [("/api/rooms", 500)]

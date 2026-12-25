@@ -4,10 +4,11 @@ import random
 import time
 
 from fastapi import Depends, FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from opentelemetry import trace
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from prometheus_fastapi_instrumentator import Instrumentator
-from sqlalchemy import inspect, text
+from sqlalchemy import text
 from sqlalchemy.exc import InterfaceError, OperationalError, SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session
@@ -16,6 +17,7 @@ from .config import get_settings
 from .db import get_db, set_tracer_provider
 from .logging_config import configure_logging
 from .routes import bookings, rooms
+from .schema_version import is_migrated
 from .tracing import setup_tracing
 
 settings = get_settings()
@@ -60,17 +62,28 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def log_requests(request: Request, call_next):
         started = time.perf_counter()
-        response = await call_next(request)
-        if request.url.path not in QUIET_PATHS:
-            logger.info(
+
+        def log_line(level: int, status: int) -> None:
+            if request.url.path in QUIET_PATHS:
+                return
+            logger.log(
+                level,
                 "request",
                 extra={
                     "method": request.method,
                     "path": request.url.path,
-                    "status": response.status_code,
+                    "status": status,
                     "duration_ms": round((time.perf_counter() - started) * 1000, 1),
                 },
             )
+
+        try:
+            response = await call_next(request)
+        except Exception:
+            # The server turns it into a 500 further out, where there is no request line any more.
+            log_line(logging.ERROR, 500)
+            raise
+        log_line(logging.INFO, response.status_code)
         # The trace of this request, so that a user, a log line or a support ticket can quote it.
         span_context = trace.get_current_span().get_span_context()
         if span_context.is_valid:
@@ -78,8 +91,7 @@ def create_app() -> FastAPI:
         return response
 
     # A database that cannot be reached is a known failure, not a bug. A handled 503 tells clients
-    # to retry, and it keeps the response inside the metrics middleware, so the availability SLI
-    # counts it. A bare exception escapes as a 500 that the request metrics never see.
+    # to retry, and the availability SLI counts it like every other 5xx.
     @app.exception_handler(OperationalError)
     @app.exception_handler(InterfaceError)
     @app.exception_handler(PoolTimeoutError)
@@ -104,22 +116,24 @@ def create_app() -> FastAPI:
         }
 
     @app.get("/health", tags=["meta"], summary="Liveness: the process is up")
-    def health() -> dict:
+    async def health() -> dict:
+        # async, so that it never waits for a worker thread. A hanging database can hold all of
+        # them, and a liveness probe that waits with them would restart healthy pods.
         return {"status": "ok"}
 
     @app.get("/ready", tags=["meta"], summary="Readiness: the database is reachable and migrated")
     def ready(db: Session = Depends(get_db)):
         try:
             db.execute(text("SELECT 1"))
-            schema_present = inspect(db.get_bind()).has_table("bookings")
+            migrated = is_migrated(db)
         except SQLAlchemyError as exc:
             logger.warning("readiness check failed: %s", exc.__class__.__name__)
             return JSONResponse(
                 status_code=503,
                 content={"status": "unavailable", "detail": "database unreachable"},
             )
-        if not schema_present:
-            # Traffic must not arrive before the migration Job has created the tables.
+        if not migrated:
+            # Traffic must not arrive before the migration Job has finished.
             return JSONResponse(
                 status_code=503,
                 content={"status": "unavailable", "detail": "database schema is not migrated yet"},
@@ -144,9 +158,13 @@ def create_app() -> FastAPI:
         set_tracer_provider(provider)
 
     # Probes and the metrics endpoint are excluded so request-rate panels show real user traffic.
-    Instrumentator(excluded_handlers=["/metrics", "/health", "/ready"]).instrument(app).expose(
-        app, include_in_schema=False
-    )
+    Instrumentator(excluded_handlers=["/metrics", "/health", "/ready"]).instrument(app)
+
+    # async for the same reason as /health: the metrics matter most while the database hangs.
+    @app.get("/metrics", include_in_schema=False)
+    async def metrics() -> Response:
+        return Response(generate_latest(), headers={"Content-Type": CONTENT_TYPE_LATEST})
+
     return app
 
 
