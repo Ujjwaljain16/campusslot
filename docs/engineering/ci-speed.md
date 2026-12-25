@@ -48,6 +48,10 @@ The same measurement on the new pipeline, run from the branch with `workflow_dis
 
 The new pipeline also contains a job that the baseline did not have (the static analysis, about 55 s), so the comparison is conservative: the old structure with that job added would have been slower than 238 s.
 
+### Since then
+
+The three runs above were started by hand on 5 October 2026. Over the real pushes to `main` from then until 25 December 2026, the median from the push to the end of the deploy job is **214 s** (range 146 to 245 s). That counts the 15 pushes that deployed and succeeded at the first attempt, and leaves out the 13 successful runs that did not deploy. The pipeline also gained steps after the three runs, for example the attestation of every image and its verification before the deploy. I did not measure how much of the difference each step explains.
+
 ## What I checked about the guarantees
 
 A faster pipeline that stops protecting the registry is worse than a slow one, so I tested the failure path with a throw-away branch that contained a deliberately failing test:
