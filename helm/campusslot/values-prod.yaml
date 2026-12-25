@@ -28,10 +28,15 @@ ingress:
   className: nginx
   host: campusslot.example.com
   annotations: {}
+  requestsPerSecond: 20
+  exposeApiDocs: false
   tls:
     - secretName: campusslot-tls
       hosts:
         - campusslot.example.com
+
+# The application must not be reachable from the internet without a sign-in: see auth in values.yaml, and set
+# auth.enabled, auth.verifyUrl, auth.signInUrl and auth.admins for the identity provider of the campus.
 
 hpa:
   enabled: true

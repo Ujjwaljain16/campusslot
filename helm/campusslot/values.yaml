@@ -108,6 +108,8 @@ postgres:
 # Scheduled pg_dump of the in-cluster database to its own volume (see docs/engineering/backup-drill.md).
 # The time between two backups is the worst case data loss (RPO). This copy lives in the same
 # cluster, so it protects against mistakes and a lost database volume, not against losing the cluster.
+# Most storage classes create the volume only when the first backup runs, and "helm --wait" and "--atomic" wait
+# for it. With a daily schedule, start one backup by hand while helm waits (see the document).
 backup:
   enabled: false
   schedule: "0 2 * * *"
@@ -136,8 +138,27 @@ ingress:
   host: ""
   annotations: {}
   tls: []
-  # Also route /docs and /openapi.json to the API so Swagger is reachable through the Ingress.
+  # Requests per second that one client address may send before it is refused (a burst of five times as many is
+  # allowed). 0 switches the limit off, which the load tests need, because they come from one address. Behind a load
+  # balancer the controller must see the real client address, or everybody shares one limit.
+  requestsPerSecond: 0
+  # Also route /docs and /openapi.json to the API so Swagger is reachable through the Ingress. Off in production.
   exposeApiDocs: true
+
+# Sign-in through an OpenID Connect proxy such as oauth2-proxy, which is installed separately. The ingress asks it
+# about every request and hands the verified email address to the backend. Then a booking can only be changed by the
+# person who made it, and rooms only by an administrator. Off by default: everybody may do everything, which is only
+# acceptable on a network where everybody is trusted. Switch networkPolicy on as well, so that no other pod can
+# reach the backend and claim to be somebody.
+auth:
+  enabled: false
+  # Where the ingress controller asks, for example http://oauth2-proxy.auth.svc.cluster.local/oauth2/auth
+  # (oauth2-proxy needs --set-xauthrequest).
+  verifyUrl: ""
+  # Where a browser without a session is sent, for example https://auth.example.com/oauth2/start?rd=$scheme://$host$escaped_request_uri
+  signInUrl: ""
+  # Email addresses.
+  admins: []
 
 hpa:
   enabled: true
@@ -198,6 +219,10 @@ networkPolicy:
   # Used when postgres.operator is on: the namespace of the operator, and of the object store for the backups.
   operatorNamespace: cnpg-system
   objectStoreNamespace: object-store
+  # Used when postgres.enabled is off: where the external database is, for example the database subnets of the VPC.
+  externalDatabase:
+    cidr: ""
+    port: 5432
 
 pdb:
   enabled: true

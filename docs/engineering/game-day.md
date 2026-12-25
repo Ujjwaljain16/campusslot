@@ -102,6 +102,15 @@ The first run passed, and three of its numbers were wrong because of faults in t
 
 The reports of the first run are not kept as evidence, apart from the first asynchronous failover, which was valid and is cited above.
 
+### What a later review found
+
+The results above come from before these corrections, and the game day has not been repeated since.
+
+- **An error counted as "the write is still there".** The check for lost writes only looked for 404. It now needs a clear 200, asks again after an error, and counts a booking without an answer as lost.
+- **A failed injection could pass.** The exit code of `kubectl` was ignored, so a scenario in which nothing was broken looked like one that was survived. It fails now.
+- **A game day that skipped everything, or stopped early, exited with 0.** It fails now.
+- **The recovery time started after the injection had returned** (point 5 above). It now starts when the injection starts, as the hypothesis says, so the times of a drain or a release are longer than the ones in the table.
+
 ## Limits that are already known
 
 - The failures are the ones that a script can cause from outside: a pod, a release, a node. A network partition, a full disk and a clock that jumps are not covered.

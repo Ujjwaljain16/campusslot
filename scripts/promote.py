@@ -105,6 +105,13 @@ def tags_at(ref: str | None, env: str) -> dict[str, str] | None:
         return None
 
 
+def ran_before(base: str, env: str, sha: str) -> bool:
+    """Whether this environment already ran the build at some commit of the base branch."""
+    path = f"gitops/envs/{env}/values.yaml"
+    commits = git("log", "--format=%H", base, "--", path).split()
+    return any((tags_at(c, env) or {}) == {"backend": sha, "frontend": sha} for c in commits)
+
+
 def status(_args) -> int:
     print(f"{'environment':<12} {'backend':<14} {'frontend':<14}")
     for env in ENVS:
@@ -168,7 +175,7 @@ def check(args) -> int:
             continue
         upstream_env = UPSTREAM[env]
         upstream = tags_at(args.base, upstream_env) or {}
-        if now.get("backend") != upstream.get("backend"):
+        if now.get("backend") != upstream.get("backend") and not ran_before(args.base, env, now.get("backend", "")):
             problems.append(
                 f"{env}: takes {now.get('backend', '-')[:12]}, but {upstream_env} runs "
                 f"{upstream.get('backend', '-')[:12]} at the base. A build is promoted one step at a time."

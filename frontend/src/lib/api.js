@@ -1,3 +1,5 @@
+import { viewerZone } from "./time";
+
 // Thin wrapper over fetch. The browser only ever calls relative /api/... URLs: nginx (Compose) or
 // the Ingress (Kubernetes) decides where the backend actually lives, so no hostname is hard-coded.
 
@@ -52,14 +54,29 @@ const query = (params) => {
   return text ? `?${text}` : "";
 };
 
+// The largest page that the API gives.
+export const PAGE_SIZE = 500;
+
+// The offset is only used by the API when the browser does not know the name of its timezone.
+const dayParams = (day, tzOffset) => ({ day, tz: viewerZone(), tz_offset_minutes: tzOffset });
+
 export const api = {
   info: () => request("/info"),
   listRooms: () => request(`/rooms${query({ active_only: true })}`),
-  listBookings: ({ day, tzOffset }) =>
-    request(`/bookings${query({ day, tz_offset_minutes: tzOffset, status: "confirmed" })}`),
-  stats: ({ day, tzOffset }) => request(`/bookings/stats${query({ day, tz_offset_minutes: tzOffset })}`),
+  listBookings: async ({ day, tzOffset }) => {
+    const all = [];
+    for (;;) {
+      const page = await request(
+        `/bookings${query({ ...dayParams(day, tzOffset), status: "confirmed", limit: PAGE_SIZE, offset: all.length })}`,
+      );
+      all.push(...page);
+      if (page.length < PAGE_SIZE) return all;
+    }
+  },
+  stats: ({ day, tzOffset }) => request(`/bookings/stats${query(dayParams(day, tzOffset))}`),
   createBooking: (payload) => request("/bookings", { method: "POST", body: JSON.stringify(payload) }),
   updateBooking: (id, payload) =>
     request(`/bookings/${id}`, { method: "PUT", body: JSON.stringify(payload) }),
+  cancelBooking: (id) => request(`/bookings/${id}/cancel`, { method: "POST" }),
   deleteBooking: (id) => request(`/bookings/${id}`, { method: "DELETE" }),
 };

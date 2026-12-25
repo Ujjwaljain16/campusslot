@@ -6,7 +6,7 @@ Every layer of the supply chain has its own check, and each check runs in the pi
 |---|---|---|---|---|
 | SAST | Bandit | The backend source code for unsafe patterns | `backend-test` job | Fails the job on any finding of medium severity or above |
 | SCA (Python) | pip-audit | The pinned backend dependencies against known vulnerabilities | `backend-test` job | Fails the job on any known vulnerability |
-| SCA (JavaScript) | npm audit | The production dependencies of the frontend | `frontend-build` job | Fails the job on a high or critical advisory |
+| SCA (JavaScript) | npm audit | All dependencies of the frontend, the build tools included | `frontend-build` job | Fails the job on a high or critical advisory |
 | Secret scanning | Gitleaks | Every commit in the history, not only the latest files | `secret-scan` job | Fails the job when a secret is found |
 | Container scanning | Trivy | Operating system packages and libraries of both images | `build-scan-push` job | Fails the build on a fixable HIGH or CRITICAL finding, before anything is pushed |
 | Pod hardening | Pod Security `restricted` | The pod specifications at admission time | The cluster | The API server rejects a pod that breaks the profile |
@@ -23,7 +23,7 @@ bandit -r app -ll
 pip-audit -r requirements.txt
 
 cd ../frontend
-npm audit --omit=dev --audit-level=high
+npm audit --audit-level=high
 
 cd ..
 gitleaks detect --source .
@@ -37,4 +37,8 @@ The flag `ignore-unfixed` is set on purpose. A vulnerability without a published
 
 ## Limits
 
-The application has no authentication and the chart defines no network policies. The images are not signed, and the Software Bill of Materials is not published. I left these out of scope on purpose, and they would be the next steps for a production service.
+- **Sign-in is off by default** ([ADR 0021](../docs/adr/0021-sign-in-at-the-ingress-permissions-in-the-application.md)). Do not put the application on the internet without `auth.enabled`.
+- **The network policies are off by default** (`networkPolicy.enabled`), and they only work with a network plugin that enforces them ([admission and network policy](../docs/engineering/admission-and-network-policy.md)). Staging and prod switch them on.
+- **The ingress controller, ingress-nginx, is retired** and gets no more security fixes ([what a replacement takes](../docs/engineering/ingress-controller.md)).
+
+Each image has signed build provenance and an SBOM, which are verified before a deployment ([supply chain](../docs/engineering/supply-chain.md)).

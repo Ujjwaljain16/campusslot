@@ -58,7 +58,9 @@ class Room(Base):
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
     is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
 
-    bookings: Mapped[list["Booking"]] = relationship(back_populates="room")
+    # The foreign key refuses to delete a room with bookings. Without "all", SQLAlchemy would first
+    # try to detach the bookings from the room.
+    bookings: Mapped[list["Booking"]] = relationship(back_populates="room", passive_deletes="all")
 
 
 class Booking(Base):
@@ -83,4 +85,11 @@ class Booking(Base):
         UTCDateTime, server_default=func.now(), nullable=False
     )
 
+    # Counted up by SQLAlchemy on every change. A write from an outdated copy matches no row.
+    version: Mapped[int] = mapped_column(Integer, server_default="1", nullable=False)
+    # The signed-in person who made the booking. Empty while authentication is off.
+    owner: Mapped[str | None] = mapped_column(String(254))
+
     room: Mapped[Room] = relationship(back_populates="bookings")
+
+    __mapper_args__ = {"version_id_col": version}

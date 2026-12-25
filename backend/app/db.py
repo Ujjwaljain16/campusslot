@@ -30,6 +30,17 @@ def get_engine() -> Engine:
         options: dict = {"pool_pre_ping": True}
         if url.startswith("sqlite"):
             options["connect_args"] = {"check_same_thread": False}
+        else:
+            # Without limits, a database that hangs instead of refusing holds every worker thread.
+            options["pool_timeout"] = 5
+            # At most 7 per pod, so 10 pods stay under the 100 connections PostgreSQL allows.
+            options["pool_size"] = 5
+            options["max_overflow"] = 2
+            options["connect_args"] = {
+                "connect_timeout": 3,
+                "tcp_user_timeout": 5000,
+                "options": "-c statement_timeout=5000",
+            }
         _engine = create_engine(url, **options)
         if _tracer_provider is not None:
             from .tracing import instrument_engine

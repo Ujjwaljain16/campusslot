@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     day_open_hour: int = 8
     day_close_hour: int = 20
 
+    # Sign-in is done by a proxy in front (see auth.py). AUTH_ADMINS is a comma separated list of
+    # the email addresses that may change rooms and everybody's bookings.
+    auth_enabled: bool = False
+    auth_admins: str = ""
+
     # Tracing is off unless an OTLP endpoint is given, for example http://tempo.monitoring.svc:4318
     # (the standard OTEL_* variables). The share of the traces that are kept is between 0 and 1.
     otel_exporter_otlp_endpoint: str = ""
@@ -33,6 +38,10 @@ class Settings(BaseSettings):
     # when APP_ENV is "production", so a production pod can never be switched into this mode.
     fault_error_rate: float = Field(default=0.0, ge=0.0, le=1.0)
     fault_latency_ms: int = Field(default=0, ge=0, le=5000)
+
+    @property
+    def admin_emails(self) -> frozenset[str]:
+        return frozenset(e.strip().lower() for e in self.auth_admins.split(",") if e.strip())
 
 
 @lru_cache

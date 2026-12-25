@@ -83,31 +83,43 @@ def run(args) -> int:
     return 0
 
 
-def verify(args) -> int:
-    data = json.load(open(args.file))
-    conn = connect(args.base)
-    lost = []
-    for entry in data["acknowledged"]:
-        for attempt in range(3):   # the service may still be reconnecting for a moment after a failover
-            try:
-                conn.request("GET", f"/api/bookings/{entry['id']}")
-                response = conn.getresponse()
-                response.read()
-                break
-            except Exception:
-                conn.close()
-                conn = connect(args.base)
-                time.sleep(1)
-        else:
-            lost.append(entry)
+def booking_state(base: str, booking_id: int, attempts: int = 5, pause: float = 1.0) -> str:
+    """"present", "lost" (the service says 404), or "unverified" (no clear answer after several attempts)."""
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(pause)
+        conn = connect(base)
+        try:
+            conn.request("GET", f"/api/bookings/{booking_id}")
+            response = conn.getresponse()
+            response.read()
+        except (OSError, http.client.HTTPException):
             continue
+        finally:
+            conn.close()
+        if response.status == 200:
+            return "present"
         if response.status == 404:
-            lost.append(entry)
-    total = len(data["acknowledged"])
-    print(f"acknowledged writes: {total}, still present: {total - len(lost)}, LOST: {len(lost)}")
+            return "lost"
+    return "unverified"
+
+
+def verify(args) -> int:
+    with open(args.file) as f:
+        data = json.load(f)
+    states = {"present": [], "lost": [], "unverified": []}
+    for entry in data["acknowledged"]:
+        # Once the service has failed to answer for one booking, do not wait the full time for each of the others.
+        attempts = 1 if states["unverified"] else 5
+        states[booking_state(args.base, entry["id"], attempts)].append(entry)
+    lost, unverified = states["lost"], states["unverified"]
+    print(
+        f"acknowledged writes: {len(data['acknowledged'])}, still present: {len(states['present'])}, "
+        f"LOST: {len(lost)}, UNVERIFIED: {len(unverified)}"
+    )
     if lost:
         print(f"first lost write was acknowledged at +{lost[0]['at']} s, the last at +{lost[-1]['at']} s")
-    return 0 if not lost else 1
+    return 1 if lost or unverified else 0
 
 
 def main() -> int:

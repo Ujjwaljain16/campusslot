@@ -659,10 +659,10 @@ tests, infrastructure checks, and failure experiment validation.
 
 | Test suite | Coverage |
 |---|---|
-| Backend | 60 tests with an 85% coverage threshold |
-| PostgreSQL | 7 integration tests |
-| Frontend | 12 tests |
-| Deployment tooling | 46 promotion and game day tests |
+| Backend | 108 tests with an 85% coverage threshold |
+| PostgreSQL | 12 integration tests |
+| Frontend | 22 tests |
+| Deployment tooling | 57 promotion and game day tests |
 | Reliability | 6 game day scenarios |
 
 ### Backend
@@ -746,7 +746,7 @@ campusslot/
 | Resource | Description |
 |---|---|
 | [Build log](docs/build-log.md) | End-to-end implementation walkthrough |
-| [Architecture decisions](docs/adr/README.md) | 20 decisions, alternatives, and consequences |
+| [Architecture decisions](docs/adr/README.md) | 21 decisions, alternatives, and consequences |
 | [Engineering reports](docs/engineering/) | Measured experiments and technical findings |
 | [Canary releases](docs/engineering/canary-releases.md) | Automated release analysis |
 | [Database reliability](docs/engineering/database-reliability.md) | Failover and point-in-time recovery |
@@ -769,7 +769,14 @@ It has no live production users.
 - Production configuration is validated in CI but has not been deployed.
 - The automated promotion PR workflow has not yet been exercised.
 - The AWS EKS cluster was short-lived and carried no application workload.
-- The booking application does not implement authentication.
+- Sign-in is [optional](docs/adr/0021-sign-in-at-the-ingress-permissions-in-the-application.md)
+  and off by default, and has not been run with a real identity provider.
+  Without it, the application must not be exposed to the internet.
+- The ingress controller, ingress-nginx, is retired and gets no more
+  security fixes ([what a replacement takes](docs/engineering/ingress-controller.md)).
+- The lost-write counts come from an older version of the check, which
+  could not have reported a write hidden behind an error. The check is
+  fixed, and the drills have not been repeated with it yet.
 - Prometheus alerts have runbooks but no external notification delivery.
 - Full-sampling tracing remains disabled by default due to its measured
   performance overhead.

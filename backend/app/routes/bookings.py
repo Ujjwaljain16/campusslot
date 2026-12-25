@@ -1,11 +1,16 @@
 import logging
-from datetime import UTC, date, datetime, timedelta
+import time
+from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
+from weakref import WeakKeyDictionary
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import DateTime, and_, cast, func, literal_column, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
+from ..auth import User, current_user
 from ..config import get_settings
 from ..db import get_db
 from ..metrics import BOOKING_CONFLICTS, BOOKING_OPERATIONS
@@ -16,19 +21,50 @@ from ..schemas import (
     BookingStats,
     BookingStatus,
     BookingUpdate,
+    RecordId,
     RoomUtilisation,
 )
 
-router = APIRouter(prefix="/api/bookings", tags=["bookings"])
+router = APIRouter(prefix="/api/bookings", tags=["bookings"], dependencies=[Depends(current_user)])
 
-# SQLSTATE raised by PostgreSQL when an EXCLUDE constraint is violated.
+# SQLSTATEs of PostgreSQL.
 EXCLUSION_VIOLATION = "23P01"
+FOREIGN_KEY_VIOLATION = "23503"
+
+# Day arithmetic near year 1 or 9999 overflows datetime.
+FIRST_DAY = date(1970, 1, 1)
+LAST_DAY = date(2999, 12, 31)
+
+# Counting every confirmed booking reads the whole table, and every open browser tab asks for it
+# twice a minute.
+TOTAL_TTL_S = 30
+_totals: WeakKeyDictionary = WeakKeyDictionary()  # database -> (when it was counted, the number)
 
 
-def _local_day_start_utc(day: date, tz_offset_minutes: int) -> datetime:
-    """Midnight of `day` in the caller's timezone, expressed in UTC."""
-    midnight = datetime(day.year, day.month, day.day, tzinfo=UTC)
-    return midnight - timedelta(minutes=tz_offset_minutes)
+def caller_zone(
+    tz: str | None = Query(
+        None, max_length=64, description="The caller's timezone, for example Europe/Berlin"
+    ),
+    tz_offset_minutes: int = Query(
+        0,
+        ge=-840,
+        le=840,
+        description="Minutes the caller is ahead of UTC. Used when tz is not given, and wrong for "
+        "part of a day on which the clocks change",
+    ),
+) -> tzinfo:
+    if tz is None:
+        return timezone(timedelta(minutes=tz_offset_minutes))
+    try:
+        return ZoneInfo(tz)
+    except (KeyError, ValueError, OSError) as exc:  # OSError: the name of a directory of zones
+        raise HTTPException(status_code=422, detail="Unknown timezone") from exc
+
+
+def _local_hour_utc(day: date, hour: int, zone: tzinfo) -> datetime:
+    """A wall clock hour of `day` in the caller's timezone, in UTC. Hour 24 is the next midnight."""
+    wall_clock = datetime(day.year, day.month, day.day) + timedelta(hours=hour)
+    return wall_clock.replace(tzinfo=zone).astimezone(UTC)
 
 
 def _overlaps(db: Session, start: datetime, end: datetime):
@@ -94,8 +130,38 @@ def _conflict_error(conflict: Booking | None, layer: str) -> HTTPException:
     return HTTPException(status_code=409, detail=detail)
 
 
-def _is_exclusion_violation(exc: IntegrityError) -> bool:
-    return getattr(exc.orig, "sqlstate", None) == EXCLUSION_VIOLATION
+def _changed_meanwhile() -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail="This booking was changed by someone else in the meantime. Reload it and try again.",
+    )
+
+
+def _commit(
+    db: Session,
+    payload: BookingCreate | BookingUpdate | None = None,
+    exclude_id: int | None = None,
+) -> None:
+    """Commit, and turn what the database refuses into an answer that explains it. A write that
+    takes a time slot gives its payload."""
+    try:
+        db.commit()
+    except StaleDataError as exc:
+        db.rollback()
+        raise _changed_meanwhile() from exc
+    except IntegrityError as exc:
+        db.rollback()
+        sqlstate = getattr(exc.orig, "sqlstate", None)
+        # Layer 2: another request won the race between our check and our write.
+        if sqlstate == EXCLUSION_VIOLATION and payload is not None:
+            winner = _find_conflict(
+                db, payload.room_id, payload.start_time, payload.end_time, exclude_id
+            )
+            raise _conflict_error(winner, layer="database") from exc
+        if sqlstate == FOREIGN_KEY_VIOLATION:
+            raise HTTPException(status_code=404, detail="Room not found") from exc
+        raise
+    _totals.pop(db.get_bind(), None)
 
 
 def _get_booking_or_404(db: Session, booking_id: int) -> Booking:
@@ -103,6 +169,24 @@ def _get_booking_or_404(db: Session, booking_id: int) -> Booking:
     if booking is None:
         raise HTTPException(status_code=404, detail="Booking not found")
     return booking
+
+
+def _get_own_booking(db: Session, booking_id: int, user: User) -> Booking:
+    booking = _get_booking_or_404(db, booking_id)
+    if not user.is_admin and booking.owner != user.email:
+        raise HTTPException(status_code=403, detail="Only the person who booked can change this")
+    return booking
+
+
+def _total_confirmed(db: Session) -> int:
+    counted = _totals.get(db.get_bind())
+    if counted is None or time.monotonic() - counted[0] > TOTAL_TTL_S:
+        total = db.scalar(
+            select(func.count()).select_from(Booking).where(Booking.status == "confirmed")
+        )
+        counted = (time.monotonic(), total or 0)
+        _totals[db.get_bind()] = counted
+    return counted[1]
 
 
 def _require_room(db: Session, room_id: int, *, must_accept_bookings: bool) -> Room:
@@ -116,14 +200,14 @@ def _require_room(db: Session, room_id: int, *, must_accept_bookings: bool) -> R
 
 @router.get("", response_model=list[BookingRead], summary="List bookings")
 def list_bookings(
-    room_id: int | None = Query(None, ge=1),
-    day: date | None = Query(None, description="Only bookings touching this local day"),
-    tz_offset_minutes: int = Query(
-        0, ge=-840, le=840, description="Minutes the caller is ahead of UTC"
+    room_id: RecordId | None = Query(None),
+    day: date | None = Query(
+        None, ge=FIRST_DAY, le=LAST_DAY, description="Only bookings touching this local day"
     ),
+    zone: tzinfo = Depends(caller_zone),
     status: BookingStatus | None = Query(None),
     limit: int = Query(200, ge=1, le=500),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=2**31 - 1),
     db: Session = Depends(get_db),
 ):
     stmt = select(Booking).order_by(Booking.start_time, Booking.id)
@@ -132,33 +216,35 @@ def list_bookings(
     if status is not None:
         stmt = stmt.where(Booking.status == status)
     if day is not None:
-        day_start = _local_day_start_utc(day, tz_offset_minutes)
-        stmt = stmt.where(_overlaps(db, day_start, day_start + timedelta(days=1)))
+        stmt = stmt.where(
+            _overlaps(db, _local_hour_utc(day, 0, zone), _local_hour_utc(day, 24, zone))
+        )
     return db.scalars(stmt.limit(limit).offset(offset)).all()
 
 
 # Declared before "/{booking_id}" so that the word "stats" is never parsed as an id.
 @router.get("/stats", response_model=BookingStats, summary="Utilisation for one day")
 def booking_stats(
-    day: date | None = Query(None, description="Defaults to today in the caller's timezone"),
-    tz_offset_minutes: int = Query(0, ge=-840, le=840),
+    day: date | None = Query(
+        None, ge=FIRST_DAY, le=LAST_DAY, description="Defaults to today in the caller's timezone"
+    ),
+    zone: tzinfo = Depends(caller_zone),
     db: Session = Depends(get_db),
 ):
     settings = get_settings()
     now = datetime.now(UTC)
     if day is None:
-        day = (now + timedelta(minutes=tz_offset_minutes)).date()
+        day = now.astimezone(zone).date()
 
-    midnight = _local_day_start_utc(day, tz_offset_minutes)
-    window_start = midnight + timedelta(hours=settings.day_open_hour)
-    window_end = midnight + timedelta(hours=settings.day_close_hour)
+    window_start = _local_hour_utc(day, settings.day_open_hour, zone)
+    window_end = _local_hour_utc(day, settings.day_close_hour, zone)
     window_minutes = int((window_end - window_start).total_seconds() // 60)
 
     rooms = db.scalars(select(Room).where(Room.is_active.is_(True)).order_by(Room.name)).all()
     day_bookings = db.scalars(
         select(Booking).where(
             Booking.status == "confirmed",
-            _overlaps(db, midnight, midnight + timedelta(days=1)),
+            _overlaps(db, _local_hour_utc(day, 0, zone), _local_hour_utc(day, 24, zone)),
         )
     ).all()
 
@@ -189,9 +275,6 @@ def booking_stats(
         (r for r in per_room if r.booked_minutes > 0), key=lambda r: r.booked_minutes, default=None
     )
 
-    total_confirmed = db.scalar(
-        select(func.count()).select_from(Booking).where(Booking.status == "confirmed")
-    )
     in_use_now = db.scalar(
         select(func.count(func.distinct(Booking.room_id))).where(
             Booking.status == "confirmed", _contains(db, now)
@@ -200,7 +283,7 @@ def booking_stats(
 
     return BookingStats(
         day=day,
-        total_confirmed=total_confirmed or 0,
+        total_confirmed=_total_confirmed(db),
         day_confirmed=len(day_bookings),
         rooms_in_use_now=in_use_now or 0,
         average_utilisation_pct=average,
@@ -210,7 +293,9 @@ def booking_stats(
 
 
 @router.post("", response_model=BookingRead, status_code=201, summary="Create a booking")
-def create_booking(payload: BookingCreate, db: Session = Depends(get_db)):
+def create_booking(
+    payload: BookingCreate, db: Session = Depends(get_db), user: User = Depends(current_user)
+):
     _require_room(db, payload.room_id, must_accept_bookings=True)
 
     # Layer 1: friendly application check that explains which booking is in the way.
@@ -218,29 +303,28 @@ def create_booking(payload: BookingCreate, db: Session = Depends(get_db)):
     if conflict is not None:
         raise _conflict_error(conflict, layer="application")
 
-    booking = Booking(**payload.model_dump(), status="confirmed")
+    booking = Booking(**payload.model_dump(), status="confirmed", owner=user.email)
     db.add(booking)
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        # Layer 2: another request won the race between our check and our insert.
-        if _is_exclusion_violation(exc):
-            winner = _find_conflict(db, payload.room_id, payload.start_time, payload.end_time)
-            raise _conflict_error(winner, layer="database") from exc
-        raise
+    _commit(db, payload)
     BOOKING_OPERATIONS.labels(action="created").inc()
     return booking
 
 
 @router.get("/{booking_id}", response_model=BookingRead, summary="Get one booking")
-def get_booking(booking_id: int, db: Session = Depends(get_db)):
+def get_booking(booking_id: RecordId, db: Session = Depends(get_db)):
     return _get_booking_or_404(db, booking_id)
 
 
 @router.put("/{booking_id}", response_model=BookingRead, summary="Replace a booking")
-def update_booking(booking_id: int, payload: BookingUpdate, db: Session = Depends(get_db)):
-    booking = _get_booking_or_404(db, booking_id)
+def update_booking(
+    booking_id: RecordId,
+    payload: BookingUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    booking = _get_own_booking(db, booking_id, user)
+    if payload.version is not None and payload.version != booking.version:
+        raise _changed_meanwhile()
     _require_room(db, payload.room_id, must_accept_bookings=payload.status == "confirmed")
 
     if payload.status == "confirmed":
@@ -250,26 +334,32 @@ def update_booking(booking_id: int, payload: BookingUpdate, db: Session = Depend
         if conflict is not None:
             raise _conflict_error(conflict, layer="application")
 
-    for field, value in payload.model_dump().items():
+    for field, value in payload.model_dump(exclude={"version"}).items():
         setattr(booking, field, value)
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        if _is_exclusion_violation(exc):
-            winner = _find_conflict(
-                db, payload.room_id, payload.start_time, payload.end_time, exclude_id=booking_id
-            )
-            raise _conflict_error(winner, layer="database") from exc
-        raise
+    _commit(db, payload, exclude_id=booking_id)
     BOOKING_OPERATIONS.labels(action="updated").inc()
     return booking
 
 
+@router.post("/{booking_id}/cancel", response_model=BookingRead, summary="Cancel a booking")
+def cancel_booking(
+    booking_id: RecordId, db: Session = Depends(get_db), user: User = Depends(current_user)
+):
+    """Changes the status and nothing else. Cancelling a cancelled booking is not an error."""
+    booking = _get_own_booking(db, booking_id, user)
+    if booking.status != "cancelled":
+        booking.status = "cancelled"
+        _commit(db)
+        BOOKING_OPERATIONS.labels(action="cancelled").inc()
+    return booking
+
+
 @router.delete("/{booking_id}", status_code=204, summary="Delete a booking")
-def delete_booking(booking_id: int, db: Session = Depends(get_db)):
-    booking = _get_booking_or_404(db, booking_id)
+def delete_booking(
+    booking_id: RecordId, db: Session = Depends(get_db), user: User = Depends(current_user)
+):
+    booking = _get_own_booking(db, booking_id, user)
     db.delete(booking)
-    db.commit()
+    _commit(db)
     BOOKING_OPERATIONS.labels(action="deleted").inc()
     return Response(status_code=204)

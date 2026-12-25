@@ -1,4 +1,18 @@
 {{- if .Values.ingress.enabled }}
+{{- $annotations := deepCopy .Values.ingress.annotations }}
+{{- if or .Values.auth.enabled .Values.ingress.requestsPerSecond }}
+{{- if ne .Values.ingress.className "nginx" }}
+{{- fail "auth.enabled and ingress.requestsPerSecond are annotations of ingress-nginx: another controller would ignore them and leave the application open" }}
+{{- end }}
+{{- end }}
+{{- if .Values.auth.enabled }}
+{{- $_ := set $annotations "nginx.ingress.kubernetes.io/auth-url" (required "auth.verifyUrl is required when auth.enabled is true" .Values.auth.verifyUrl) }}
+{{- $_ := set $annotations "nginx.ingress.kubernetes.io/auth-signin" (required "auth.signInUrl is required when auth.enabled is true" .Values.auth.signInUrl) }}
+{{- $_ := set $annotations "nginx.ingress.kubernetes.io/auth-response-headers" "X-Auth-Request-Email" }}
+{{- end }}
+{{- with .Values.ingress.requestsPerSecond }}
+{{- $_ := set $annotations "nginx.ingress.kubernetes.io/limit-rps" (toString .) }}
+{{- end }}
 # One entry point: "/" goes to the React frontend and "/api" goes to the FastAPI backend.
 # An Ingress object is only configuration; an ingress controller (for example ingress-nginx)
 # must be running in the cluster for it to take effect.
@@ -8,7 +22,7 @@ metadata:
   name: {{ include "campusslot.fullname" . }}
   labels:
     {{- include "campusslot.labels" . | nindent 4 }}
-  {{- with .Values.ingress.annotations }}
+  {{- with $annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}

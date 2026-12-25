@@ -8,9 +8,8 @@
 #   scripts/install-kyverno.sh
 #   kubectl apply -f policies/kyverno/verify-image-attestations.yaml
 #
-# Written from the Kyverno documentation for type SigstoreBundle and not run on a cluster yet: the first run
-# of scripts/policy-drill.sh shows whether the field names match the installed version, and this file is
-# corrected from what the cluster says.
+# Tested on a cluster with scripts/policy-drill.sh (docs/engineering/admission-and-network-policy.md): an image from
+# before the attestations was refused, and an attested one was accepted.
 apiVersion: kyverno.io/v1
 kind: ClusterPolicy
 metadata:

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import BookingDialog from "./components/BookingDialog";
 import KpiCards from "./components/KpiCards";
@@ -24,8 +24,14 @@ export default function App() {
   const openHour = info?.day_open_hour ?? 8;
   const closeHour = info?.day_close_hour ?? 20;
 
+  // Answers can arrive out of order. Only the one to the newest question may be shown.
+  const newestLoad = useRef(0);
+
   const load = useCallback(
     async (showSpinner) => {
+      newestLoad.current += 1;
+      const thisLoad = newestLoad.current;
+      const outdated = () => thisLoad !== newestLoad.current;
       if (showSpinner) setPhase("loading");
       try {
         const [roomList, bookingList, statList] = await Promise.all([
@@ -33,20 +39,24 @@ export default function App() {
           api.listBookings({ day, tzOffset }),
           api.stats({ day, tzOffset }),
         ]);
+        if (outdated()) return;
         setRooms(roomList);
         setBookings(bookingList);
         setStats(statList);
         setError(null);
       } catch (failure) {
-        setError(failure.message);
+        if (!outdated()) setError(failure.message);
       } finally {
-        setPhase("ready");
+        if (!outdated()) setPhase("ready");
       }
     },
     [day, tzOffset],
   );
 
   useEffect(() => {
+    // If the new day cannot be loaded, the bookings of the old one must not stay under its heading.
+    setBookings([]);
+    setStats(null);
     load(true);
   }, [load]);
 
@@ -140,12 +150,11 @@ export default function App() {
               day={day}
               openHour={openHour}
               closeHour={closeHour}
-              tzOffset={tzOffset}
               onBookRoom={(room) => setDialog({ roomId: room.id, startHour: openHour + 1 })}
               onSlotClick={(room, hour) => setDialog({ roomId: room.id, startHour: hour })}
               onEditBooking={(booking) => setDialog({ booking })}
             />
-            {bookings.length === 0 && <p className="state">No bookings on this day yet. Pick a room and book a slot.</p>}
+            {bookings.length === 0 && !error && <p className="state">No bookings on this day yet. Pick a room and book a slot.</p>}
           </>
         )}
       </main>
@@ -176,6 +185,7 @@ export default function App() {
           startHour={dialog.startHour}
           onClose={() => setDialog(null)}
           onSaved={handleSaved}
+          onRejected={() => load(false)}
         />
       )}
     </div>

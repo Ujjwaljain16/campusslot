@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { blockPosition, formatRange, hourLabels, isoToLocalParts, localToIso, shiftDay } from "./time";
 
@@ -74,4 +74,34 @@ describe("labels", () => {
   it("formats a booking range in local time", () => {
     expect(formatRange("2026-10-06T03:30:00Z", "2026-10-06T05:00:00Z", INDIA)).toBe("09:00 to 10:30");
   });
+});
+
+describe("a day on which the clocks change", () => {
+  // In New York, 1 November 2026 starts at UTC-4 and ends at UTC-5.
+  const original = process.env.TZ;
+  beforeAll(() => {
+    process.env.TZ = "America/New_York";
+  });
+  afterAll(() => {
+    if (original === undefined) delete process.env.TZ;
+    else process.env.TZ = original;
+  });
+
+  it("uses the offset of the moment and not the one of midday", () => {
+    expect(localToIso("2026-11-01", "00:30")).toBe("2026-11-01T04:30:00.000Z");
+    expect(localToIso("2026-11-01", "09:00")).toBe("2026-11-01T14:00:00.000Z");
+    expect(isoToLocalParts("2026-11-01T04:30:00Z")).toEqual({ date: "2026-11-01", time: "00:30" });
+  });
+
+  it("puts a booking at its wall clock time on the timeline", () => {
+    const booking = { start_time: "2026-11-01T14:00:00Z", end_time: "2026-11-01T15:00:00Z" };
+    expect(blockPosition(booking, "2026-11-01", 8, 20).leftPct).toBeCloseTo((1 / 12) * 100);
+  });
+});
+
+it("a booking that runs past midnight continues at the start of the next day", () => {
+  const booking = { start_time: "2026-10-06T22:00:00Z", end_time: "2026-10-07T09:00:00Z" };
+  const position = blockPosition(booking, "2026-10-07", 8, 20, 0);
+  expect(position.leftPct).toBe(0);
+  expect(position.widthPct).toBeCloseTo((1 / 12) * 100);
 });

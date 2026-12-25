@@ -18,7 +18,8 @@ A single health endpoint that checks the database makes every pod restart during
 ## Consequences
 
 - A database outage removes pods from the Service without restarting them. Troubleshooting lab 4 shows the pod running and not ready, and the same wrong database address in lab 3 shows the opposite behaviour when the process exits.
-- Traffic cannot reach an empty database before the migration Job has finished.
+- Traffic cannot reach a pod before the migration Job has finished. `/ready` compares the revision of the database with the newest migration of the build, so this also holds for an upgrade and not only for an empty database. A revision that the build does not know comes from a newer build and counts as ready, or a rolling update would take the old pods out of service and a rollback would never become ready.
+- "Never touches the database" was not enough. The endpoint was an ordinary function, which FastAPI runs in the same pool of worker threads as the requests. A database that hangs, instead of refusing connections, held every thread, and `/health` timed out after 19 s. It is `async` now and needs no thread, and the connections have timeouts, so a request gives up after seconds.
 
 ## What I would do in production
 
