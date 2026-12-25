@@ -169,6 +169,26 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("nothing else", out)
 
+    def test_a_rollback_is_the_revert_of_a_promotion(self):
+        for env in ("dev", "staging", "prod"):
+            self.repo.write(env, B)
+            self.repo.commit(f"{env} runs B")
+        self.repo.git("branch", "-f", "base")
+        self.repo.git("revert", "--no-edit", "HEAD")
+        code, out = self.repo.check()
+        self.assertEqual(code, 0, out)
+
+    def test_a_rollback_cannot_go_to_a_build_that_only_another_environment_ran(self):
+        self.repo.write("staging", C)
+        self.repo.commit("staging runs C")
+        self.repo.write("staging", B)
+        self.repo.commit("staging runs B")
+        self.repo.git("branch", "-f", "base")
+        self.repo.write("prod", C)
+        self.repo.commit("prod takes C, which it never ran")
+        code, _ = self.repo.check()
+        self.assertEqual(code, 1)
+
     def test_the_backend_and_the_frontend_must_run_the_same_commit(self):
         self.repo.write("dev", A, frontend=B)
         self.repo.commit("uneven")
